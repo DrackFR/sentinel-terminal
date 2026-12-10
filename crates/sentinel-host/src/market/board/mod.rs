@@ -19,6 +19,7 @@ pub mod comm;
 pub mod cot;
 pub mod defi;
 pub mod dset;
+pub mod n;
 pub mod optmath;
 pub mod opts;
 pub mod vxc;
@@ -66,6 +67,8 @@ pub struct BoardSources {
     pub llama: Option<DefiLlama>,
     pub fng: Option<FearGreed>,
     pub dbnomics: Option<DbnomicsSearch>,
+    /// Batch N connectors.
+    pub n: n::NSources,
 }
 
 /// The `market.board` service.
@@ -81,6 +84,8 @@ pub struct BoardService {
     pub(crate) llama: Arc<Keyed<defi::LlamaData>>,
     pub(crate) fng: Arc<Keyed<Vec<sentinel_providers::official::fear_greed::FngPoint>>>,
     pub(crate) dset: Arc<Keyed<Vec<sentinel_providers::official::dbnomics_search::DbnSeries>>>,
+    /// Batch N caches.
+    pub(crate) n: n::NCaches,
 }
 
 impl std::fmt::Debug for BoardService {
@@ -112,6 +117,7 @@ impl BoardService {
             llama: k(&clock, EOD_EVERY),
             fng: k(&clock, SLOW_EVERY),
             dset: k(&clock, SLOW_EVERY),
+            n: n::NCaches::new(&clock),
             clock,
             src,
             vault,
@@ -136,12 +142,23 @@ impl BoardService {
             "dset" => self.dset_board(&req, as_of).await,
             "defi" => self.defi_board(&req, as_of).await,
             "cot" => self.cot_board(&req, as_of).await,
-            _ => self.fg_board(&req, as_of).await,
+            "attn" => self.attn_board(&req, as_of).await,
+            "banks" => self.banks_board(&req, as_of).await,
+            "co2" => self.co2_board(&req, as_of).await,
+            "setor" => self.setor_board(&req, as_of).await,
+            #[cfg(sentinel_has_global)]
+            "govc" => self.govc_board(&req, as_of).await,
+            #[cfg(sentinel_has_global)]
+            "ratg" => self.ratg_board(&req, as_of).await,
+            #[cfg(sentinel_has_global)]
+            "mna" => self.mna_board(&req, as_of).await,
+            "fg" => self.fg_board(&req, as_of).await,
+            _ => Err((INVALID_ARGUMENT, "unsupported board")),
         }
     }
 
-    /// The brapi v2 client with the vault's key, or the reason there is none.
-    pub(crate) async fn brapi(&self) -> Result<BrapiDerivs, &'static str> {
+    /// The brapi gateway and the vault's key, or the reason there is none.
+    pub(crate) async fn brapi_key(&self) -> Result<(Arc<HttpGateway>, SecretString), &'static str> {
         let Some(gateway) = &self.src.brapi else {
             return Err(sentinel_core::shp1::NO_SOURCE);
         };
@@ -156,9 +173,15 @@ impl BoardService {
         if trimmed.is_empty() {
             return Err(MISSING_CREDENTIAL);
         }
+        Ok((Arc::clone(gateway), SecretString::new(trimmed)))
+    }
+
+    /// The brapi v2 client with the vault's key, or the reason there is none.
+    pub(crate) async fn brapi(&self) -> Result<BrapiDerivs, &'static str> {
+        let (gateway, token) = self.brapi_key().await?;
         Ok(BrapiDerivs::new(
-            Arc::clone(gateway),
-            SecretString::new(trimmed),
+            gateway,
+            token,
             self.src.brapi_base.as_deref().unwrap_or(BRAPI_V2),
         ))
     }

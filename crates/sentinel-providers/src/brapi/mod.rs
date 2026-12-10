@@ -61,6 +61,7 @@ pub mod funds;
 pub mod v2;
 
 pub mod derivs;
+pub mod fundamentals;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};

@@ -80,7 +80,7 @@ pub(crate) struct CvmGateway {
 }
 
 impl CvmGateway {
-    /// The shared connector (also read by `company.data`).
+    /// The shared connector (also read by `company.data` and the batch N boards' FCA / IPE reads).
     pub(crate) fn connector(&self) -> Arc<CvmDadosAbertos> {
         Arc::clone(&self.connector)
     }
