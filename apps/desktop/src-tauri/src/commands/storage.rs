@@ -888,6 +888,12 @@ pub async fn fetch_dataset_arrow(
             .await
             .map(Response::new);
     }
+    // Parity batch L: fund and FII boards come from the host's `market.funds`.
+    if crate::commands::funds::is_funds_dataset(&args.dataset) {
+        return crate::commands::funds::funds_dataset_bytes(&state.host, &args)
+            .await
+            .map(Response::new);
+    }
     dataset_arrow_bytes(state.storage(), &args)
         .await
         .map(Response::new)

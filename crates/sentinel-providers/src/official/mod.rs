@@ -1,6 +1,7 @@
 //! Official zero-cost connectors: B3 COTAHIST, BCB SGS/Olinda, IBGE SIDRA and FRED/ALFRED.
 
 pub mod b3_cotahist;
+pub mod b3_index;
 pub mod bcb;
 pub mod brasilapi;
 pub mod cboe_vx;

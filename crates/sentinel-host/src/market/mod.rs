@@ -30,6 +30,7 @@ pub mod cb_calendar;
 pub mod crypto;
 pub mod equity;
 pub mod events;
+pub mod funds;
 pub mod fx;
 pub mod intraday;
 pub(crate) mod keyed;

@@ -450,37 +450,81 @@ pub struct Gmm;
 )]
 pub struct Dset;
 
-#[sentinel_cmd(code = "FII", domain = "MarketSurveillanceMacro", status = "Planned")]
+#[sentinel_cmd(
+    code = "FII",
+    domain = "MarketSurveillanceMacro",
+    status = "Implemented"
+)]
 pub struct Fii;
 
-#[sentinel_cmd(code = "FIIS", domain = "MarketSurveillanceMacro", status = "Planned")]
+#[sentinel_cmd(
+    code = "FIIS",
+    domain = "MarketSurveillanceMacro",
+    status = "Implemented"
+)]
 pub struct Fiis;
 
-#[sentinel_cmd(code = "FIIM", domain = "MarketSurveillanceMacro", status = "Planned")]
+#[sentinel_cmd(
+    code = "FIIM",
+    domain = "MarketSurveillanceMacro",
+    status = "Implemented"
+)]
 pub struct Fiim;
 
-#[sentinel_cmd(code = "FUND", domain = "MarketSurveillanceMacro", status = "Planned")]
+#[sentinel_cmd(
+    code = "FUND",
+    domain = "MarketSurveillanceMacro",
+    status = "Implemented"
+)]
 pub struct Fund;
 
-#[sentinel_cmd(code = "FUNDS", domain = "MarketSurveillanceMacro", status = "Planned")]
+#[sentinel_cmd(
+    code = "FUNDS",
+    domain = "MarketSurveillanceMacro",
+    status = "Implemented"
+)]
 pub struct Funds;
 
-#[sentinel_cmd(code = "FFLOW", domain = "MarketSurveillanceMacro", status = "Planned")]
+#[sentinel_cmd(
+    code = "FFLOW",
+    domain = "MarketSurveillanceMacro",
+    status = "Implemented"
+)]
 pub struct Fflow;
 
-#[sentinel_cmd(code = "FSCR", domain = "MarketSurveillanceMacro", status = "Planned")]
+#[sentinel_cmd(
+    code = "FSCR",
+    domain = "MarketSurveillanceMacro",
+    status = "Implemented"
+)]
 pub struct Fscr;
 
-#[sentinel_cmd(code = "FCOMP", domain = "MarketSurveillanceMacro", status = "Planned")]
+#[sentinel_cmd(
+    code = "FCOMP",
+    domain = "MarketSurveillanceMacro",
+    status = "Implemented"
+)]
 pub struct Fcomp;
 
-#[sentinel_cmd(code = "ICOMP", domain = "MarketSurveillanceMacro", status = "Planned")]
+#[sentinel_cmd(
+    code = "ICOMP",
+    domain = "MarketSurveillanceMacro",
+    status = "Implemented"
+)]
 pub struct Icomp;
 
-#[sentinel_cmd(code = "MEMB", domain = "MarketSurveillanceMacro", status = "Planned")]
+#[sentinel_cmd(
+    code = "MEMB",
+    domain = "MarketSurveillanceMacro",
+    status = "Implemented"
+)]
 pub struct Memb;
 
-#[sentinel_cmd(code = "CROWD", domain = "MarketSurveillanceMacro", status = "Planned")]
+#[sentinel_cmd(
+    code = "CROWD",
+    domain = "MarketSurveillanceMacro",
+    status = "Implemented"
+)]
 pub struct Crowd;
 
 #[sentinel_cmd(code = "SWAP", domain = "MarketSurveillanceMacro", status = "Planned")]
