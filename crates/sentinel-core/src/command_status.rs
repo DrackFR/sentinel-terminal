@@ -32,21 +32,32 @@ use crate::commands::CommandStatus;
 /// feeds (Fed always; ECB / BCB / IBGE with personal-use sources on); `CENB` shows the BCB, Fed
 /// (FRED key) and ECB (DBnomics) figures, decisions, calendar and forecasts. `N` stays planned
 /// (no ticker-resolved news source yet).
+/// Markets batch D (SPEC-0021 A5, SPEC-0011 C2): `QM` quotes from synced daily bars; `GIP`
+/// 1m/5m/15m personal-use Yahoo bars (display-only); `HP` and `BETA` over stored daily bars;
+/// `GC` (FRED Treasuries, DI1 curve) and `WIRP` (DI1 / fed funds futures, Focus Selic);
+/// `FOCUS` the BCB Focus annual medians. `WL` stays planned (no host watchlist path yet).
 pub const PROMOTIONS: &[(&str, CommandStatus)] = &[
+    ("BETA", CommandStatus::Implemented),
     ("CENB", CommandStatus::Implemented),
     ("CRYP", CommandStatus::Implemented),
     ("DES", CommandStatus::Implemented),
     ("ECAL", CommandStatus::Implemented),
     ("FA", CommandStatus::Implemented),
+    ("FOCUS", CommandStatus::Implemented),
     ("G", CommandStatus::Implemented),
+    ("GC", CommandStatus::Implemented),
+    ("GIP", CommandStatus::Implemented),
     ("GLCO", CommandStatus::Implemented),
     ("GRID", CommandStatus::Implemented),
+    ("HP", CommandStatus::Implemented),
     ("IMAP", CommandStatus::Implemented),
     ("KEYS", CommandStatus::Implemented),
     ("MECO", CommandStatus::Implemented),
     ("MOST", CommandStatus::Implemented),
+    ("QM", CommandStatus::Implemented),
     ("TOP", CommandStatus::Implemented),
     ("WEI", CommandStatus::Implemented),
+    ("WIRP", CommandStatus::Implemented),
 ];
 
 /// Status of a canonical code (`Planned` when absent). Const, allocation-free.
@@ -111,23 +122,30 @@ mod tests {
         assert_eq!(
             PROMOTIONS,
             &[
+                ("BETA", CommandStatus::Implemented),
                 ("CENB", CommandStatus::Implemented),
                 ("CRYP", CommandStatus::Implemented),
                 ("DES", CommandStatus::Implemented),
                 ("ECAL", CommandStatus::Implemented),
                 ("FA", CommandStatus::Implemented),
+                ("FOCUS", CommandStatus::Implemented),
                 ("G", CommandStatus::Implemented),
+                ("GC", CommandStatus::Implemented),
+                ("GIP", CommandStatus::Implemented),
                 ("GLCO", CommandStatus::Implemented),
                 ("GRID", CommandStatus::Implemented),
+                ("HP", CommandStatus::Implemented),
                 ("IMAP", CommandStatus::Implemented),
                 ("KEYS", CommandStatus::Implemented),
                 ("MECO", CommandStatus::Implemented),
                 ("MOST", CommandStatus::Implemented),
+                ("QM", CommandStatus::Implemented),
                 ("TOP", CommandStatus::Implemented),
                 ("WEI", CommandStatus::Implemented),
+                ("WIRP", CommandStatus::Implemented),
             ]
         );
-        assert_eq!(status_of("QM"), CommandStatus::Planned);
+        assert_eq!(status_of("WL"), CommandStatus::Planned);
     }
 
     #[test]

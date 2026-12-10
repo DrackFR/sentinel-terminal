@@ -314,6 +314,8 @@ pub async fn rates_dataset_bytes(
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
+
     use super::*;
     use crate::commands::storage::PriceAdjustmentModeDto;
     use sentinel_core::shp1::{IntradayBarDto, RateCurveDto, RatePointDto};

@@ -55,6 +55,10 @@
 > **Amendment A5 (2026-12-09, SPEC-0021 A4 — monitors batch B):** four dataset ids are appended to the §4.8.4 registry, and the catalog grows by two commands (85 with batch A's `GRID`).
 > - **`crypto.snapshot`** (key `CRYP.DEFAULT`): one row per coin/perp with state, reason, last, index/mark price, funding (rate, interval, 8h, APR), open interest, UTC-day open, previous close, 24 h range, `known_at_ns`, `refreshing`. **`news.sources`** (key channel or `*`): per-feed health (`provider`, `channel`, `state`, `reason`, `personal_use`, `last_ok_ns`, `items`, `refreshing`). **`cb.metrics`** (key `BCB`|`FED`|`ECB`): `key`, `label`, `value?`, `unit`, `date?`, `source?`, `reason?`, `known_at_ns?`, `instrument`, `refreshing`. **`cb.forecasts`** (bank): `row`, `year i16`, `value?`, `projection`, `source?`. Producer: `sentinel-host` (`market.crypto_snapshot`, `news.backlog`, `cb.snapshot`), routed by `src-tauri/src/commands/monitors.rs`, which also serves `crypto.bars`, `crypto.session_ref`, `news.backlog`, `cb.decisions` and `cb.calendar` with their frozen columns. `news.backlog` moves from DEMO to served.
 > - **Catalog.** `CRYP` (Derivatives/FX/Crypto/Perps) and `CENB` (Market surveillance & macro) join the canonical list (83 → 85 after batch A's `GRID`); `CRYP`, `TOP` and `CENB` are promoted to Implemented; `N` stays Planned. `CENB` keeps AI class Never.
+>
+> **Amendment A6 (2026-12-09, SPEC-0021 A5 — markets batch D):** C2 is served for intraday intervals, and one dataset id is appended to the §4.8.4 registry.
+> - **C2.** `fetch_ohlcv_arrow` serves `interval` `1m`|`5m`|`15m` when the query carries the additive `listing?: {ticker, exchange}` (`OhlcvArrowArgs` gains optional `interval`, `ticker`, `exchange`): host op `market.intraday`, personal-use Yahoo, D1 listing check, display-only (never stored), `sentinel.status` with `forming`. Any other intraday interval, or a query without a listing, keeps the `not_ready` `fetch_ohlcv_arrow.interval` rejection. Daily behaviour is unchanged.
+> - **`rates.curves`** (keys `GC.US`|`GC.BR`|`WIRP.US`|`WIRP.BR`): see SPEC-0021 A5.2.
 
 ---
 

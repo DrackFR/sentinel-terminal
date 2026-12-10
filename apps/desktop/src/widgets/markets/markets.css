@@ -1,0 +1,32 @@
+/* Markets batch D pack (SPEC-0021 A5). Layout only, tokens only; the frame is the monitors' `.mon`. */
+.mkt-curve {
+  display: block;
+  width: 100%;
+  height: 160px;
+  flex: none;
+}
+.mkt-curve__line {
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+.mkt-curve__line--compare {
+  stroke: var(--text-muted);
+  stroke-dasharray: 4 3;
+}
+.mkt-wirp__policy,
+.mkt-beta__bench {
+  padding: var(--space-2) var(--space-4);
+  color: var(--text-muted);
+}
+.mkt-scatter {
+  display: block;
+  width: 200px;
+  height: 200px;
+  margin: var(--space-2) var(--space-4);
+  fill: var(--accent);
+}
+.mkt-scatter__fit {
+  stroke: var(--text);
+  stroke-width: 1;
+}
