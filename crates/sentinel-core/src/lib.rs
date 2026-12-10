@@ -70,6 +70,7 @@ pub mod macro_catalog;
 pub mod news;
 pub mod ohlcv;
 pub mod provider;
+pub mod quant;
 pub mod registry;
 pub mod returns;
 pub mod rosetta;
