@@ -3,20 +3,19 @@
 mod econ_calendar;
 mod fundamentals;
 mod partitions;
+mod query;
+mod reader;
 mod writer;
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use arrow_array::builder::FixedSizeBinaryBuilder;
-use arrow_array::types::TimestampNanosecondType;
 use arrow_array::{
-    Array, ArrayRef, BinaryArray, BooleanArray, Date32Array, Float64Array, Int32Array, Int64Array,
-    RecordBatch, StringArray, TimestampNanosecondArray,
+    ArrayRef, BooleanArray, Date32Array, Float64Array, Int32Array, RecordBatch, StringArray,
+    TimestampNanosecondArray,
 };
 use arrow_ipc::writer::StreamWriter;
 use arrow_schema::{DataType, Field, Schema, SchemaRef};
-use arrow_select::concat::concat_batches;
 use duckdb::{params, params_from_iter, types::Value};
 use jiff::civil::Date;
 use jiff::Timestamp;
@@ -35,57 +34,13 @@ use crate::{pit_guard, ReadOnlyStoragePaths, StorageConfig, StorageError, Storag
 
 pub use econ_calendar::{econ_calendar_content_sha256, EconCalendarHead, MacroHead};
 pub use fundamentals::{ContentVersion, StoredIssuerLink};
+pub use reader::{AnalyticalReader, CatalogEntry, CatalogKind, ReadProvenance, ReaderConfig};
 pub use writer::{OhlcvCoverage, OhlcvProvenance, ParquetWriter};
 
-/// Bars of **one** file whose label is in `[start, end]` and that were knowable at
-/// `as_of` (Rule D3). The write rule makes labels unique inside a file, so no dedup is
-/// needed. A file without `known_at_ns`, `source_provider` or `captured_at_ns` fails the
-/// scan (fail closed): nothing infers them.
-const RAW_BARS_ONE_FILE: &str = "
-    SELECT timestamp_ns, open, high, low, close, volume
-    FROM read_parquet(?, hive_partitioning = false) AS raw_ohlcv
-    WHERE timestamp_ns BETWEEN ? AND ?
-      AND known_at_ns <= ?
-      AND source_provider IS NOT NULL AND captured_at_ns IS NOT NULL";
-
-/// The same bars over **several** files, one row per label (SPEC-0003 A3, SA-7): the
-/// earliest capture wins, then the lowest `source_provider`, then the lowest file name.
-/// `WHERE` runs before `QUALIFY`, so a row not yet knowable at `as_of` never wins. A file
-/// missing a column fails the scan, whichever position it has in the list.
-const RAW_BARS_MANY_FILES: &str = "
-    SELECT timestamp_ns, open, high, low, close, volume
-    FROM read_parquet(?, hive_partitioning = false, filename = true) AS raw_ohlcv
-    WHERE timestamp_ns BETWEEN ? AND ?
-      AND known_at_ns <= ?
-      AND source_provider IS NOT NULL AND captured_at_ns IS NOT NULL
-    QUALIFY row_number() OVER (
-        PARTITION BY timestamp_ns ORDER BY captured_at_ns, source_provider, filename
-    ) = 1";
-
-/// The `source_provider` of every bar [`RAW_BARS_MANY_FILES`] would return (same
-/// predicates, same winner per label), distinct and sorted. Valid for one file too.
-const RAW_BAR_SOURCES: &str = "
-    SELECT DISTINCT source_provider FROM (
-        SELECT source_provider
-        FROM read_parquet(?, hive_partitioning = false, filename = true) AS raw_ohlcv
-        WHERE timestamp_ns BETWEEN ? AND ?
-          AND known_at_ns <= ?
-          AND source_provider IS NOT NULL AND captured_at_ns IS NOT NULL
-        QUALIFY row_number() OVER (
-            PARTITION BY timestamp_ns ORDER BY captured_at_ns, source_provider, filename
-        ) = 1
-    ) ORDER BY source_provider";
-
-/// The bar scan for this file list. Every query lists its files from disk when it runs
-/// and binds that explicit list, so a file another process commits is visible to the
-/// next query without a reopen or refresh (rule W3).
-fn raw_bars(files: &[Value]) -> &'static str {
-    if files.len() == 1 {
-        RAW_BARS_ONE_FILE
-    } else {
-        RAW_BARS_MANY_FILES
-    }
-}
+use query::{
+    canonical_macro_batch, collect_arrow, empty, listed, macro_files, macro_year_files,
+    ohlcv_files, raw_bars, run_macro_pit, run_raw_ohlcv, RAW_BAR_SOURCES,
+};
 
 /// Every vintage of one series knowable at `as_of`, for the revisions table: `known_at
 /// <= as_of` in SQL, **no** latest-row selection. A `realtime_end` later than `as_of` is
@@ -317,23 +272,8 @@ impl AnalyticalStore {
         let figi = figi.clone();
         self.connection
             .run(move |db| {
-                let schema = Arc::new(ohlcv_arrow_schema());
                 let files = ohlcv_files(&root, &figi, start_ns, end_ns)?;
-                if files.is_empty() {
-                    return empty(schema);
-                }
-                // A single immutable file is already sorted and a DuckDB Parquet
-                // scan preserves its row order. Multiple files need a global sort.
-                let sql = if files.len() == 1 {
-                    RAW_BARS_ONE_FILE.to_owned()
-                } else {
-                    format!("{RAW_BARS_MANY_FILES} ORDER BY timestamp_ns")
-                };
-                let mut stmt = db.prepare_cached(&sql)?;
-                collect_arrow(
-                    schema,
-                    stmt.stream_arrow(params![Value::List(files), start_ns, end_ns, as_of_ns])?,
-                )
+                run_raw_ohlcv(db, files, start_ns, end_ns, as_of_ns)
             })
             .await
     }
@@ -378,19 +318,8 @@ impl AnalyticalStore {
         let query = query.clone();
         self.connection
             .run(move |db| {
-                let schema = Arc::new(macro_pit_arrow_schema());
                 let files = macro_files(&root, &query)?;
-                if files.is_empty() {
-                    return empty(schema);
-                }
-                let sql = format!("{} ORDER BY observation_date", pit_guard::SELECTION);
-                let mut stmt = db.prepare_cached(&sql)?;
-                let values = pit_guard::parameters(Value::List(files), &query);
-                let mut batches = Vec::new();
-                for batch in stmt.stream_arrow(params_from_iter(values))? {
-                    batches.push(canonical_macro_batch(Arc::clone(&schema), batch?)?);
-                }
-                collect_arrow(schema, batches.into_iter().map(Ok))
+                run_macro_pit(db, files, &query)
             })
             .await
     }
@@ -878,108 +807,6 @@ fn check_profile(
     Ok(())
 }
 
-fn ohlcv_files(
-    root: &std::path::Path,
-    figi: &Figi,
-    start_ns: i64,
-    end_ns: i64,
-) -> Result<Vec<Value>, StorageError> {
-    if start_ns > end_ns {
-        return Err(StorageError::InvalidInput("inverted OHLCV query range"));
-    }
-    // Each immutable file belongs to the canonical FIGI in its filename.
-    // Prune at the file boundary so the scan reads only the six bar columns.
-    Ok(listed(partitions::paths(
-        root,
-        partitions::OHLCV,
-        partitions::ohlcv_year(start_ns)?,
-        partitions::ohlcv_year(end_ns)?,
-        &format!("{figi}-"),
-    )?))
-}
-
-fn macro_files(
-    root: &std::path::Path,
-    query: &PointInTimeQuery,
-) -> Result<Vec<Value>, StorageError> {
-    let year =
-        |date: Option<jiff::civil::Date>, default| date.map_or(default, jiff::civil::Date::year);
-    Ok(listed(partitions::paths(
-        root,
-        partitions::MACRO,
-        year(query.start_observation, i16::MIN),
-        year(query.end_observation, i16::MAX),
-        "",
-    )?))
-}
-
-/// The macro files of observation years `from..=to` (open ends: every year).
-fn macro_year_files(
-    root: &std::path::Path,
-    from: Option<Date>,
-    to: Option<Date>,
-) -> Result<Vec<Value>, StorageError> {
-    Ok(listed(partitions::paths(
-        root,
-        partitions::MACRO,
-        from.map_or(i16::MIN, Date::year),
-        to.map_or(i16::MAX, Date::year),
-        "",
-    )?))
-}
-
-fn listed(paths: Vec<String>) -> Vec<Value> {
-    paths.into_iter().map(Value::Text).collect()
-}
-
-fn empty(schema: SchemaRef) -> Result<AnalyticalBatch, StorageError> {
-    Ok(AnalyticalBatch::new(RecordBatch::new_empty(schema)))
-}
-
-fn collect_arrow(
-    schema: SchemaRef,
-    batches: impl Iterator<Item = Result<RecordBatch, duckdb::Error>>,
-) -> Result<AnalyticalBatch, StorageError> {
-    let batches = batches.collect::<Result<Vec<_>, _>>()?;
-    Ok(AnalyticalBatch::new(concat_batches(&schema, &batches)?))
-}
-
-fn canonical_macro_batch(
-    schema: SchemaRef,
-    batch: RecordBatch,
-) -> Result<RecordBatch, StorageError> {
-    let mut columns = batch.columns().to_vec();
-    for column in &mut columns[2..=3] {
-        let ints =
-            column
-                .as_any()
-                .downcast_ref::<Int64Array>()
-                .ok_or(StorageError::InvalidData(
-                    "expected macro timestamp nanoseconds",
-                ))?;
-        *column = Arc::new(
-            ints.reinterpret_cast::<TimestampNanosecondType>()
-                .with_timezone("UTC"),
-        );
-    }
-    let binary =
-        columns[8]
-            .as_any()
-            .downcast_ref::<BinaryArray>()
-            .ok_or(StorageError::InvalidData(
-                "expected macro snapshot hash bytes",
-            ))?;
-    let mut hashes = FixedSizeBinaryBuilder::with_capacity(binary.len(), 32);
-    for value in binary.iter() {
-        match value {
-            Some(hash) => hashes.append_value(hash)?,
-            None => hashes.append_null(),
-        }
-    }
-    columns[8] = Arc::new(hashes.finish()) as ArrayRef;
-    Ok(RecordBatch::try_new(schema, columns)?)
-}
-
 /// Encodes one analytical batch as an Arrow IPC stream.
 pub async fn export_batch_to_arrow_ipc(batch: &AnalyticalBatch) -> Result<Vec<u8>, StorageError> {
     let batch = batch.record_batch().clone();
@@ -999,7 +826,7 @@ mod tests {
     use duckdb::{params, types::Value};
     use sentinel_core::{AssetClass, BarClock, Figi, ProviderId, RawOhlcvBar};
 
-    use super::{partitions, OhlcvProvenance, RAW_BARS_MANY_FILES};
+    use super::{partitions, query::RAW_BARS_MANY_FILES, OhlcvProvenance};
 
     const LABEL: i64 = 1_772_460_000_000_000_000; // 2026-03-02T14:00:00Z
     const CLOCK: BarClock = BarClock::Intraday { interval_secs: 60 };

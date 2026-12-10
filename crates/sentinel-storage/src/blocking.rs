@@ -28,6 +28,13 @@ impl<T: Send + 'static> Clone for Connection<T> {
 }
 
 impl<T: Send + 'static> Connection<T> {
+    pub(crate) fn from_open(connection: T, runtime: tokio::runtime::Handle) -> Self {
+        Self(Arc::new(ConnectionOwner {
+            connection: Mutex::new(Some(connection)),
+            runtime,
+        }))
+    }
+
     pub(crate) async fn open(
         open: impl FnOnce() -> Result<T, StorageError> + Send + 'static,
     ) -> Result<Self, StorageError> {

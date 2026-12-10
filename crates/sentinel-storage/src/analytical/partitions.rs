@@ -29,8 +29,8 @@ pub(super) const KNOWN_AT_NS: &str = "known_at_ns";
 pub(super) const SOURCE_PROVIDER: &str = "source_provider";
 pub(super) const CAPTURED_AT_NS: &str = "captured_at_ns";
 pub(super) const MACRO: &str = "macro_pit_vintages";
-const ACTIONS: &str = "corporate_actions";
-const KPIS: &str = "extracted_kpis";
+pub(super) const ACTIONS: &str = "corporate_actions";
+pub(super) const KPIS: &str = "extracted_kpis";
 
 pub(super) fn ohlcv_year(nanoseconds: i64) -> Result<i16, StorageError> {
     Ok(Timestamp::from_nanosecond(i128::from(nanoseconds))?

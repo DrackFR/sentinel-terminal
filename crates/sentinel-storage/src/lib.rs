@@ -16,8 +16,9 @@ pub mod state;
 pub mod vault;
 
 pub use analytical::{
-    econ_calendar_content_sha256, export_batch_to_arrow_ipc, AnalyticalStore, ContentVersion,
-    EconCalendarHead, MacroHead, OhlcvCoverage, OhlcvProvenance, ParquetWriter, StoredIssuerLink,
+    econ_calendar_content_sha256, export_batch_to_arrow_ipc, AnalyticalReader, AnalyticalStore,
+    CatalogEntry, CatalogKind, ContentVersion, EconCalendarHead, MacroHead, OhlcvCoverage,
+    OhlcvProvenance, ParquetWriter, ReadProvenance, ReaderConfig, StoredIssuerLink,
 };
 pub use config::{dev_slot_for_checkout, ReadOnlyStoragePaths, StorageConfig};
 pub use error::StorageError;
