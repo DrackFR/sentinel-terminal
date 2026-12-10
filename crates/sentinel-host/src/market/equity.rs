@@ -538,11 +538,25 @@ fn listing_of(symbol: &str, market: &str) -> Option<(String, String)> {
         _ => return None,
     };
     let ticker = ticker.replace(['.', '/'], "-");
+    if token == "B3" && is_b3_odd_lot(&ticker) {
+        // `PETR4F`: the odd-lot book of `PETR4`, a duplicate of the listing.
+        return None;
+    }
     let ok = (1..=32).contains(&ticker.len())
         && ticker
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
     ok.then(|| (token.to_owned(), ticker))
+}
+
+/// B3 odd-lot tickers: four letters, a share-class number, then `F`.
+fn is_b3_odd_lot(t: &str) -> bool {
+    let b = t.as_bytes();
+    b.len() >= 6
+        && b.len() <= 7
+        && b[..4].iter().all(u8::is_ascii_uppercase)
+        && b[b.len() - 1] == b'F'
+        && b[4..b.len() - 1].iter().all(u8::is_ascii_digit)
 }
 
 fn within(v: Option<f64>, min: Option<f64>, max: Option<f64>) -> bool {
@@ -614,6 +628,16 @@ mod tests {
         );
         assert_eq!(listing_of("OTC:XYZ", "US"), None);
         assert_eq!(listing_of("NASDAQ:AAPL", "BR"), None);
+        assert_eq!(listing_of("BMFBOVESPA:PETR4F", "BR"), None);
+        assert_eq!(listing_of("BMFBOVESPA:TAEE11F", "BR"), None);
+        assert_eq!(
+            listing_of("BMFBOVESPA:TAEE11", "BR"),
+            Some(("B3".into(), "TAEE11".into()))
+        );
+        assert_eq!(
+            listing_of("NYSE:BRKF", "US"),
+            Some(("US".into(), "BRKF".into()))
+        );
     }
 
     #[test]
