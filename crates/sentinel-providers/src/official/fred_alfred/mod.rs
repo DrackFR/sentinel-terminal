@@ -355,6 +355,63 @@ impl FredAlfred {
     }
 }
 
+/// Parses a latest-vintage `series/observations` page into ascending `(date, value)`
+/// pairs (FRED writes a missing value as `.`).
+///
+/// # Errors
+/// [`ProviderError::Parse`] when the body is not an observations page.
+pub fn parse_latest(body: &[u8]) -> Result<Vec<(Date, f64)>, ProviderError> {
+    #[derive(serde::Deserialize)]
+    struct Obs<'a> {
+        #[serde(borrow)]
+        date: &'a str,
+        #[serde(borrow)]
+        value: &'a str,
+    }
+    #[derive(serde::Deserialize)]
+    struct Page<'a> {
+        #[serde(borrow)]
+        observations: Vec<Obs<'a>>,
+    }
+    let page: Page<'_> = sonic_rs::from_slice(body)
+        .map_err(|e| ProviderError::parse(PROVIDER, format!("observations json: {e}")))?;
+    let mut out: Vec<(Date, f64)> = page
+        .observations
+        .iter()
+        .filter_map(|o| {
+            let d: Date = o.date.parse().ok()?;
+            let v: f64 = o.value.trim().parse().ok()?;
+            v.is_finite().then_some((d, v))
+        })
+        .collect();
+    out.sort_by_key(|p| p.0);
+    out.dedup_by_key(|p| p.0);
+    Ok(out)
+}
+
+impl FredAlfred {
+    /// The latest vintage of `fred_id` from `start` on (display boards; no revision
+    /// history). `frequency` (`w`, `m`, …) asks FRED to aggregate (average) first.
+    ///
+    /// # Errors
+    /// Gateway or parse errors.
+    pub async fn fetch_latest(
+        &self,
+        fred_id: &str,
+        start: Date,
+        frequency: Option<&str>,
+    ) -> Result<Vec<(Date, f64)>, ProviderError> {
+        let mut req = self
+            .keyed(&self.url, fred_id)?
+            .with_query("observation_start", start.to_string())
+            .with_query("limit", "100000");
+        if let Some(f) = frequency {
+            req = req.with_query("frequency", f);
+        }
+        parse_latest(&self.gateway.get(&req).await?.body)
+    }
+}
+
 impl FredAlfred {
     fn vintage_dates_url(&self) -> Result<String, ProviderError> {
         self.url

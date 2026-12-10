@@ -2064,7 +2064,7 @@ fn combine(ratio: bool, vals: &[(f64, f64)]) -> Option<f64> {
 }
 
 /// Up to 50 symbols per Yahoo batch.
-async fn yahoo_batch(
+pub(crate) async fn yahoo_batch(
     y: &sentinel_providers::personal::yahoo::Yahoo,
     symbols: &[String],
 ) -> Result<CommQuotes, &'static str> {

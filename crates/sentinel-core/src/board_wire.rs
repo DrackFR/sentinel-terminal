@@ -24,6 +24,8 @@ pub const BOARDS: [&str; 10] = [
 pub const BOARDS_N: [&str; 11] = [
     "setor", "mna", "ratg", "banks", "govc", "co2", "skpi", "altd", "attn", "regs", "splc",
 ];
+/// Boards of the parity batch Q (published factor files: NEFIN-USP, French library).
+pub const BOARDS_Q: [&str; 2] = ["fama", "nefin"];
 
 /// Boards of the parity batch S (Brazil rates and credit).
 pub const BOARDS_S: [&str; 9] = [
@@ -34,13 +36,39 @@ pub const BOARDS_S: [&str; 9] = [
 /// host's research service.
 pub const BOARDS_W: [&str; 5] = ["nsig", "alrt", "aiod", "brief", "bi"];
 
+/// Boards of the parity batch T (FX and global flows; `allqfx` = the FX contributors of
+/// `ALLQ`).
+pub const BOARDS_T: [&str; 10] = [
+    "usd", "liq", "flow", "fxfc", "fxfm", "frd", "brmfx", "sdrv", "feds", "allqfx",
+];
+
+/// Boards of the parity batch U (macro economy).
+pub const BOARDS_U: [&str; 8] = [
+    "beco", "cycl", "ecfc", "fedm", "form", "nowc", "weif", "wma",
+];
+/// The board whose key is a formula ([`is_formula_text`]).
+pub const FORMULA_BOARD: &str = "form";
+
 /// `true` when `board` is served by `market.board`.
 #[must_use]
 pub fn is_board(board: &str) -> bool {
     BOARDS.contains(&board)
         || BOARDS_N.contains(&board)
+        || BOARDS_Q.contains(&board)
         || BOARDS_S.contains(&board)
+        || BOARDS_T.contains(&board)
+        || BOARDS_U.contains(&board)
         || BOARDS_W.contains(&board)
+}
+
+/// A `FORM` key: 1–200 of the board-text characters plus `( ) + , ^`.
+#[must_use]
+pub fn is_formula_text(text: &str) -> bool {
+    !text.is_empty()
+        && text.len() <= crate::macro_lab::form::MAX_FORMULA_LEN
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-:/*=^ ()+,".contains(&b))
 }
 /// Most rows of one table.
 pub const MAX_BOARD_ROWS: usize = 20_000;
@@ -79,7 +107,8 @@ pub fn is_board_name(name: &str) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BoardReq {
-    /// One of [`BOARDS`], [`BOARDS_N`], [`BOARDS_S`] or [`BOARDS_W`].
+    /// One of [`BOARDS`], [`BOARDS_N`], [`BOARDS_Q`], [`BOARDS_S`], [`BOARDS_T`], [`BOARDS_U`]
+    /// or [`BOARDS_W`].
     pub board: String,
     /// The board's subject (a root, an underlying, a dataset id, a view; `*` = default).
     pub key: String,
@@ -99,7 +128,12 @@ impl BoardReq {
         if !is_board(&self.board) {
             return Err(wire_error("shp1 board: unsupported board"));
         }
-        if !is_board_text(&self.key) {
+        let key_ok = if self.board == FORMULA_BOARD {
+            is_formula_text(&self.key)
+        } else {
+            is_board_text(&self.key)
+        };
+        if !key_ok {
             return Err(wire_error("shp1 board: bad key"));
         }
         if self.params.len() > MAX_BOARD_PARAMS

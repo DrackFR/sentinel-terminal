@@ -173,8 +173,8 @@ afterEach(() => {
 });
 
 describe("WEI registration", () => {
-  it("registers WEI and WEIF as one global widget with a delayed badge", () => {
-    expect(WIDGET_REGISTRATIONS.map((r) => [...r.codes])).toEqual([["WEI", "WEIF"], ["GLCO", "CO"], ["MOST", "MOV"], ["IMAP", "HMAP"], ["GRID"], ["CRYP"], ["TOP", "N"], ["CENB"]]);
+  it("registers WEI as one global widget with a delayed badge (WEIF is a batch U board)", () => {
+    expect(WIDGET_REGISTRATIONS.map((r) => [...r.codes])).toEqual([["WEI"], ["GLCO", "CO"], ["MOST", "MOV"], ["IMAP", "HMAP"], ["GRID"], ["CRYP"], ["TOP", "N"], ["CENB"]]);
     expect(WIDGET_REGISTRATIONS[0]?.supportedAssetClasses).toEqual([]);
     expect(WIDGET_REGISTRATIONS[0]?.freshnessMode).toBe("eod");
   });
@@ -268,8 +268,8 @@ describe("WEI on host data", () => {
 });
 
 describe("WEI states and keys", () => {
-  it("WEIF opens in Futures mode with the licensed-feed statement; F toggles it", async () => {
-    const w = mount(ctxOf(realHub(true), "WEIF"), host);
+  it("invoked as WEIF, WEI opens in Futures mode with the licensed-feed statement; F toggles it", async () => {
+    const w = mount({ ...ctxOf(realHub(true), "WEI"), invokedCode: "WEIF" }, host);
     await settle();
     expect(host.textContent).toContain(WEI_FUTURES_LEAD);
     expect(host.textContent).toContain("Add a BYOK futures provider in KEYS.");
