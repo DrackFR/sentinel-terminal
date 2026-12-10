@@ -60,6 +60,9 @@ export interface WidgetMountContext {
   resolveIdentity?: ResolveIdentityFn; // C5
   openExternalUrl?(url: string): void; // C5, https only
   requestMaximize?(): void; // C5
+  /** A typed symbol without a FIGI: `resolving` while the live lookup runs, `unresolved` when no
+   *  listing matched. Absent when the panel has a FIGI or no symbol (live QA pass A). */
+  identityStatus?: "resolving" | "unresolved";
 }
 
 // Live identity resolution (SPEC-0011 §4.5, Rule D1). Additive: the SPEC-0006 ipc module may

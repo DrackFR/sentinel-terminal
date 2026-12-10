@@ -224,7 +224,7 @@ describe("batch V pack", () => {
     await settle();
     expect(JSON.parse(state.data["tv/channels"] ?? "[]")).toMatchObject([{ name: "Sky", kind: "ytchannel", link: "@SkyNews" }]);
     expect(hub.queries[0]?.key).toBe("SkyNews");
-    expect(text()).toContain("personal-use source, off by default");
+    expect(text()).toContain("personal-use source, switched off in SET");
     p.unmount();
   });
 });

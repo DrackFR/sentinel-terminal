@@ -32,7 +32,7 @@ export function hostCode(err: unknown): string {
  */
 export const NOT_KNOWN_AS_OF = "NOT_KNOWN_AS_OF";
 
-/** The host's "no source is on" reasons: these monitors' only sources are personal use, off by default. */
+/** The host's "no source is on" reasons: these monitors' only sources are personal use (switched off in SET). */
 export function needsPersonalUse(reason: string | null): boolean {
   return reason === "NO_SOURCE" || reason === "OPT_IN_REQUIRED";
 }

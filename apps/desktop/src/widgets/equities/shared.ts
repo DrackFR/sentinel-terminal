@@ -2,6 +2,7 @@
 // linked security names the listing, one dataset query per poll, and the host's answer drives either a
 // view or an honest statement (no security, personal use off, not covered, no data, host down). No demo
 // fixture: outside a live host the panel says so. The shell remounts the panel when its security changes.
+import { missingSecurityText } from "../core/data/identity-status";
 import type { WidgetMountContext } from "../../registry/contracts";
 import { fmtDate, DASH } from "../../ui/format";
 import { isDemoFrozen } from "../core/data/demo-hub";
@@ -87,7 +88,7 @@ export function mountSection<D extends { status: EqStatus }>(container: HTMLElem
 
   const idle = { unmount: () => frame.destroy(), setVisible: () => undefined };
   if (figi === undefined || figi === "" || listing === null) {
-    frame.showEmpty(NO_SECURITY(spec.noun, ctx.commandCode));
+    frame.showEmpty(missingSecurityText(ctx) ?? NO_SECURITY(spec.noun, ctx.commandCode));
     return idle;
   }
   if (isDemoFrozen()) {

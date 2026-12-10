@@ -3,6 +3,7 @@
 // C1 dataset through `fetch_dataset_arrow` as of now (D3), and asks the composition host once per mount
 // to sync what it reads: the issuer's filings (CF, RA, KPI) and/or the listing's daily bars (RA, KPI,
 // STAT), re-reading when a sync brings data. The UI never fetches (S4); no demo fixture.
+import { missingSecurityText } from "../core/data/identity-status";
 import type { WidgetMountContext } from "../../registry/contracts";
 import { DataTable, type Column } from "../../ui/DataTable";
 import { DASH, fmtDate, fmtNumber, fmtSigned, toneOf } from "../../ui/format";
@@ -88,7 +89,7 @@ function mountStored(container: HTMLElement, ctx: WidgetMountContext, spec: Stor
   frame.content.append(view);
   const figi = ctx.canonicalFigi;
   if (figi === undefined || figi === "") {
-    frame.showEmpty(NO_SECURITY(spec.noun, ctx.commandCode));
+    frame.showEmpty(missingSecurityText(ctx) ?? NO_SECURITY(spec.noun, ctx.commandCode));
     return { unmount: () => frame.destroy(), setVisible: () => undefined };
   }
   const frozen = isDemoFrozen();

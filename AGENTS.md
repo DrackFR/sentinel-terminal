@@ -39,6 +39,7 @@ Every rule must be enforced via compiler checks, lints, or CI gates:
 - **S5 — Structured Telemetry & Zero Secret Leaks:** Lints forbid `println!`, `dbg!`, and `console.log` in production code. Use structured logging with mandatory credential redaction and pre-commit secret scanning. BYOK keys never enter Git or logs.
 - **S6 — License, MSRV & Security Hygiene:** CI (`cargo-deny`) blocks GPL/AGPL/LGPL dependencies and known vulnerabilities, validates pinned MSRV, and requires auditing code and ML model-weight licenses separately.
   - **Personal-use data sources (owner decision, 2026-12-09):** Unofficial/personal-use sources (e.g. audit P-65: Yahoo, TradingView, ForexFactory) are allowed for personal local use only; they MUST declare `use_class = "personal_use"` in `provider.toml`, remain **off by default** behind a single setting (`personal_use_sources_enabled` in `host.toml`; zero network calls when off), show a clear "Personal use" label wherever their data appears, and NEVER be enabled or shipped in a distributed build.
+    - **Amendment (owner decision, 2026-12-10):** personal-use sources are now **on by default** (a fresh profile with no `host.toml` line has them on, debug and release); SET still turns them off by writing `false`.
 
 ## 4. Single Data-Flow Rules (D1–D5)
 

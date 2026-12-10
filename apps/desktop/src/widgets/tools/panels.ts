@@ -2,7 +2,8 @@
 // WL, MKT. Every durable value (favourites, routines, the chart library, watchlists, snapshots,
 // exports, imported prices) is host-owned (Rule S4) and reaches the panel through `ToolsApi` or the
 // C4 user-state store; a panel shows `—` or an empty state when the host has nothing.
-import { DataTable, type Column } from "../../ui";
+import { Button, type ButtonProps, DataTable, EmptyState, PanelToolbar, TextInput, fmtDate, fmtNumber, fmtPct, tag, toneOf, type Column } from "../../ui";
+import { readEod, type EodRow } from "../core/qm/eod";
 import { parseCommandInput } from "../../command-bar/parser";
 import { getWorkspaceBridge } from "../../shell/workspace-bridge";
 import type { DataHubClient, OpenFunctionTarget, QuoteListDocV1, ResolveIdentityFn, UserStateStore } from "../../registry/contracts";
@@ -1189,65 +1190,171 @@ export function mountGlibWith(container: HTMLElement, _ctx: ToolsContext, api: T
 
 // --- WL: host-owned watchlists (the QM lists) --------------------------------------------
 
+/** One WL row: the stored list item plus its last stored daily close (EOD, never a local cache). */
+interface WlRow {
+  readonly figi: string;
+  readonly symbol: string;
+  last: number | null;
+  chg: number | null;
+  asOf: string | null;
+}
+
 export function mountWlWith(container: HTMLElement, ctx: ToolsContext, api: ToolsApi): ToolsPanel {
   const bag = new Bag();
   const { root, status } = frame(container, "wl");
+  root.classList.add("wl");
   let alive = true;
   const store = createListsStore(ctx.userState ?? createLocalStorageUserState());
   let names: string[] = [];
   let active: QuoteListDocV1 | null = null;
-  const side = h("div", "nav__side");
-  const head = h("h3", "nav__title");
-  const add = field("Add security", "", "PETR4 B3, AAPL US");
-  const items = h("ul", "tools__list");
-  const main = h(
-    "div",
-    "nav__main",
-    head,
-    h(
-      "div",
-      "nav__actions",
-      btn("New list", () => void create()),
-      btn("Rename", () => void rename()),
-      btn("Delete", () => void remove()),
-      btn("↑", () => void move(-1)),
-      btn("↓", () => void move(1)),
-      btn("Open QM", () => ctx.openFunction?.("QM")),
-    ),
-    h("div", "nav__form", add.wrap, btn("Add", () => void addSec(), "nav__chip tools__primary")),
-    items,
+  let rows: WlRow[] = [];
+  let selected: string | undefined;
+  const side = h("div", "wl__side");
+  const sideHead = h("div", "wl__side-head", h("span", "wl__label", "Lists"));
+  const sideList = h("div", "wl__side-list");
+  side.append(sideHead, sideList);
+  const title = h("span", "wl__title");
+  const count = h("span", "wl__count");
+  const mk = (label: string, onClick: () => void, extra: Partial<ButtonProps> = {}): HTMLButtonElement =>
+    bag.add(Button({ label, variant: "ghost", size: "sm", onClick, ...extra })).el;
+  const newBtn = mk("New list", () => void create(), { icon: "plus", variant: "glass" });
+  sideHead.append(newBtn);
+  const upBtn = mk("Move list up", () => void move(-1), { icon: "chevron-down", iconOnly: true, title: "Move list up" });
+  upBtn.classList.add("wl__up");
+  const downBtn = mk("Move list down", () => void move(1), { icon: "chevron-down", iconOnly: true, title: "Move list down" });
+  const toolbar = bag.add(
+    PanelToolbar({
+      left: [title, count],
+      right: [
+        upBtn,
+        downBtn,
+        mk("Rename", () => void rename(), { icon: "pen" }),
+        mk("Delete", () => void remove()),
+        mk("Open in QM", () => ctx.openFunction?.("QM"), { icon: "table" }),
+      ],
+    }),
   );
-  root.append(h("p", "nav__muted", ctx.userState !== undefined ? "Lists are stored by the host and shared with QM." : "Lists are stored in this window (no host connection)."), h("div", "nav__split", side, main));
+  const add = bag.add(TextInput({ value: "", placeholder: "Add security: PETR4, AAPL US, VALE3 B3", size: "md", onCommit: () => void addSec() }));
+  add.input.classList.add("tools__input");
+  add.el.classList.add("wl__add");
+  add.input.addEventListener("keydown", (ev) => ev.stopPropagation());
+  const addBtn = bag.add(Button({ label: "Add", icon: "plus", variant: "accent", size: "md", onClick: () => void addSec() })).el;
+  addBtn.classList.add("tools__primary");
+  const addRow = h("div", "wl__addrow", add.el, addBtn);
+  const tableHost = h("div", "wl__table");
+  const empty = bag.add(EmptyState({ lead: "No lists yet.", rest: "Create one with New list, then add securities by ticker." }));
+  const main = h("div", "wl__main", toolbar.el, addRow, tableHost);
+  const note = h("p", "wl__note", ctx.userState !== undefined ? "Lists are stored by the host and shared with QM." : "Lists are stored in this window (no host connection).");
+  root.append(h("div", "wl__split", side, main), note);
+
+  const columns: Column<WlRow>[] = [
+    {
+      id: "sym",
+      header: "Security",
+      width: "minmax(120px, 1.4fr)",
+      value: (r) => r.symbol,
+      render: (r) => {
+        const [t, ...rest] = r.symbol.split(/\s+/);
+        const cell = h("span", "wl__sym", tag(t ?? r.symbol, "ticker"));
+        if (rest.length > 0) cell.append(tag(rest.join(" "), "country"));
+        return cell;
+      },
+    },
+    { id: "last", header: "Last", align: "right", width: "minmax(70px, 1fr)", value: (r) => r.last, render: (r) => h("span", "wl__num", r.last === null ? DASH : fmtNumber(r.last, { dp: 2 })) },
+    {
+      id: "chg",
+      header: "Chg %",
+      align: "right",
+      width: "minmax(70px, 1fr)",
+      value: (r) => r.chg,
+      tone: (r) => toneOf(r.chg),
+      render: (r) => h("span", "wl__num", r.chg === null ? DASH : `${r.chg > 0 ? "+" : ""}${fmtPct(r.chg, 2)}`),
+    },
+    { id: "asof", header: "As of", align: "right", width: "minmax(64px, 0.8fr)", value: (r) => r.asOf, render: (r) => h("span", "wl__muted", r.asOf ?? DASH) },
+    { id: "figi", header: "FIGI", width: "minmax(100px, 1fr)", value: (r) => r.figi, render: (r) => h("span", "wl__figi", r.figi) },
+    {
+      id: "act",
+      header: "",
+      align: "right",
+      width: "28px",
+      value: () => null,
+      render: (r) => {
+        const b = Button({
+          label: `Remove ${r.symbol}`,
+          icon: "close",
+          iconOnly: true,
+          variant: "ghost",
+          size: "sm",
+          title: `Remove ${r.symbol}`,
+          onClick: (ev) => {
+            ev.stopPropagation();
+            if (active === null) return;
+            void saveDoc({ ...active, items: active.items.filter((x) => x.figi !== r.figi) });
+          },
+        });
+        b.el.classList.add("wl__remove");
+        return b.el;
+      },
+    },
+  ];
+  const table = bag.add(
+    DataTable<WlRow>({
+      columns,
+      rows: [],
+      rowKey: (r) => r.figi,
+      onSelect: (k) => {
+        selected = k;
+        table.update({ selectedKey: k });
+      },
+      onActivate: (k) => {
+        const r = rows.find((x) => x.figi === k);
+        if (r !== undefined) ctx.openFunction?.("DES", { symbolDisplay: r.symbol, figi: r.figi });
+      },
+    }),
+  );
+  tableHost.append(table.el);
+  const listEmpty = bag.add(EmptyState({ lead: "Empty list.", rest: "Type a ticker above and press Enter. Double-click a row to open DES." }));
+
+  const loadQuotes = async (doc: QuoteListDocV1): Promise<void> => {
+    const hub = ctx.dataHub;
+    if (hub === undefined) return;
+    await Promise.all(
+      doc.items.map(async (it) => {
+        let row: EodRow | null = null;
+        try {
+          row = await readEod(hub, it.figi, Date.now());
+        } catch {
+          return; // nothing stored or storage not ready: the row keeps its dashes
+        }
+        if (!alive || active !== doc || row === null) return;
+        const r = rows.find((x) => x.figi === it.figi);
+        if (r === undefined) return;
+        r.last = row.last;
+        r.chg = row.prevClose !== null ? (row.last / row.prevClose - 1) * 100 : null;
+        r.asOf = fmtDate(new Date(row.tsNs / 1e6).toISOString(), "date");
+      }),
+    );
+    if (alive && active === doc) table.update({ rows: [...rows] });
+  };
 
   const render = (): void => {
-    side.replaceChildren(
+    sideList.replaceChildren(
       ...names.map((n) => {
-        const b = btn(n, () => void select(n), "nav__item");
+        const b = btn(n, () => void select(n), "wl__item");
         if (n === active?.name) b.classList.add("is-on");
         return b;
       }),
     );
-    head.textContent = active === null ? DASH : `${active.name} · ${active.items.length} securities`;
-    items.replaceChildren();
-    if (active !== null && active.items.length === 0) items.append(h("li", "nav__muted", "Empty list. Add a security above."));
-    for (const it of active?.items ?? []) {
-      items.append(
-        h(
-          "li",
-          "tools__row",
-          btn(it.symbol, () => ctx.openFunction?.("DES", { symbolDisplay: it.symbol, figi: it.figi }), "nav__link"),
-          h("span", "nav__muted nav__code", it.figi),
-          h(
-            "span",
-            "nav__actions",
-            btn("Remove", () => {
-              if (active === null) return;
-              void saveDoc({ ...active, items: active.items.filter((x) => x.figi !== it.figi) });
-            }),
-          ),
-        ),
-      );
-    }
+    title.textContent = active === null ? "No list" : active.name;
+    count.textContent = active === null ? "" : `${active.items.length} ${active.items.length === 1 ? "security" : "securities"}`;
+    for (const b of [upBtn, downBtn]) b.disabled = active === null || names.length < 2;
+    addBtn.disabled = active === null;
+    rows = (active?.items ?? []).map((it) => ({ figi: it.figi, symbol: it.symbol, last: null, chg: null, asOf: null }));
+    table.update({ rows: [...rows], ...(selected !== undefined ? { selectedKey: selected } : {}) });
+    if (active === null) tableHost.replaceChildren(empty.el);
+    else if (active.items.length === 0) tableHost.replaceChildren(listEmpty.el);
+    else tableHost.replaceChildren(table.el);
+    if (active !== null && active.items.length > 0) void loadQuotes(active);
   };
   const refresh = async (pick?: string): Promise<void> => {
     names = await store.names();
@@ -1272,28 +1379,60 @@ export function mountWlWith(container: HTMLElement, ctx: ToolsContext, api: Tool
       fail(status, e);
     }
   };
-  const create = async (): Promise<void> => {
-    const n = window.prompt("New list name");
-    if (n === null || n.trim() === "") return;
-    try {
-      const r = await store.create(n);
-      if (!r.ok) return warn(status, r.statement);
-      await refresh(r.doc.name);
-    } catch (e) {
-      fail(status, e);
-    }
+  /** An inline name editor in the toolbar title slot (no browser prompt). */
+  const askName = (initial: string, onDone: (name: string) => void): void => {
+    const input = TextInput({
+      value: initial,
+      placeholder: "List name",
+      size: "sm",
+      onCommit: (v) => {
+        finish();
+        if (v.trim() !== "") onDone(v.trim());
+      },
+      onCancel: () => finish(),
+    });
+    input.input.addEventListener("keydown", (ev) => ev.stopPropagation());
+    input.el.classList.add("wl__name");
+    let done = false;
+    const finish = (): void => {
+      if (done) return;
+      done = true;
+      input.destroy();
+      title.hidden = false;
+    };
+    title.hidden = true;
+    title.after(input.el);
+    input.input.focus();
+    input.input.select();
+    input.input.addEventListener("blur", () => finish(), { once: true });
   };
-  const rename = async (): Promise<void> => {
+  const create = (): void => {
+    askName("", (n) => {
+      void (async () => {
+        try {
+          const r = await store.create(n);
+          if (!r.ok) return warn(status, r.statement);
+          await refresh(r.doc.name);
+        } catch (e) {
+          fail(status, e);
+        }
+      })();
+    });
+  };
+  const rename = (): void => {
     if (active === null) return;
-    const n = window.prompt("Rename list", active.name);
-    if (n === null || n.trim() === "") return;
-    try {
-      const r = await store.rename(active.name, n);
-      if (!r.ok) return warn(status, r.statement);
-      await refresh(r.name);
-    } catch (e) {
-      fail(status, e);
-    }
+    const from = active.name;
+    askName(from, (n) => {
+      void (async () => {
+        try {
+          const r = await store.rename(from, n);
+          if (!r.ok) return warn(status, r.statement);
+          await refresh(r.name);
+        } catch (e) {
+          fail(status, e);
+        }
+      })();
+    });
   };
   const remove = async (): Promise<void> => {
     if (active === null) return;
@@ -1332,7 +1471,7 @@ export function mountWlWith(container: HTMLElement, ctx: ToolsContext, api: Tool
         const id = await ctx.resolveIdentity(exchange !== undefined ? { symbol, exchange } : { symbol });
         if (id !== null && id !== undefined) {
           figi = id.figi;
-          display = id.symbolDisplay;
+          display = id.exchange !== undefined && !id.symbolDisplay.includes(" ") ? `${id.symbolDisplay} ${listingCode(id.exchange)}` : id.symbolDisplay;
         }
       }
       if (figi === undefined) {
@@ -1346,14 +1485,11 @@ export function mountWlWith(container: HTMLElement, ctx: ToolsContext, api: Tool
       // reported below
     }
     if (!alive || active === null) return;
-    if (figi === undefined) return warn(status, `${raw}: no verified FIGI, not added.`);
+    if (figi === undefined) return warn(status, `${raw}: no listing found. Try the exchange too, e.g. ${symbol} B3 or ${symbol} US.`);
     if (active.items.some((x) => x.figi === figi)) return ok(status, `${display} is already in ${active.name}.`);
     add.input.value = "";
     await saveDoc({ ...active, items: [...active.items, { figi, symbol: display }] });
   };
-  add.input.addEventListener("keydown", (ev) => {
-    if (ev.key === "Enter") void addSec();
-  });
   void refresh().catch((e: unknown) => alive && fail(status, e));
   return {
     unmount: () => {
@@ -1365,6 +1501,14 @@ export function mountWlWith(container: HTMLElement, ctx: ToolsContext, api: Tool
       if (v) void refresh().catch(() => undefined);
     },
   };
+}
+
+/** The short exchange code shown after a ticker: BVMF -> B3, US MICs -> US, else the code. */
+export function listingCode(exchange: string): string {
+  const e = exchange.toUpperCase();
+  if (e === "BVMF" || e === "B3" || e === "BZ") return "B3";
+  if (["XNYS", "XNAS", "ARCX", "BATS", "XASE", "US", "UN", "UW", "UQ", "UA", "UP"].includes(e)) return "US";
+  return e;
 }
 
 // --- MKT: market overview board ---------------------------------------------------------

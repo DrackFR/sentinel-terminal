@@ -1,6 +1,7 @@
 // Shared lifecycle of the batch J chart panels: one dataset read through `fetch_dataset_arrow` as of now
 // (D3), a host sync of the listing's daily bars once per mount (and of any other listing the panel names),
 // and a re-read when a sync brings bars. The UI never fetches (S4); no demo fixture: honest statements.
+import { missingSecurityText } from "../core/data/identity-status";
 import type { WidgetMountContext } from "../../registry/contracts";
 import { isDemoFrozen } from "../core/data/demo-hub";
 import { parseListing, syncDailyBars, type HostSyncResult } from "../core/data/host-sync";
@@ -72,7 +73,7 @@ export function mountChartPanel(container: HTMLElement, ctx: WidgetMountContext,
   frame.content.append(view);
   const figi = ctx.canonicalFigi ?? "";
   if (spec.needsSecurity && figi === "") {
-    frame.showEmpty(NO_SECURITY(spec.noun, ctx.commandCode));
+    frame.showEmpty(missingSecurityText(ctx) ?? NO_SECURITY(spec.noun, ctx.commandCode));
     return { unmount: () => frame.destroy(), setVisible: () => undefined };
   }
   const frozen = isDemoFrozen();

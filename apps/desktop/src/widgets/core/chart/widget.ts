@@ -2,6 +2,7 @@
 // drawing layer (drawings/layer.ts, frozen contract drawings/layer-types.ts) owns the left toolbar
 // and the drawings. Mode from ctx.invokedCode: G (history, up to 100,000 bars), GIP (1 session of
 // 1-minute bars), GIP5 (5 sessions), the latter two with a forming bar built from live quotes.
+import { missingSecurityText } from "../data/identity-status";
 import { tableFromIPC } from "apache-arrow";
 import {
   AreaSeries,
@@ -525,7 +526,7 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
   container.append(root);
 
   if (figi === undefined || figi === "") {
-    return mountEmpty(root);
+    return mountEmpty(root, ctx);
   }
 
   let disposed = false;
@@ -1824,8 +1825,8 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
   };
 }
 
-function mountEmpty(root: HTMLElement): ChartHandle {
-  const empty = EmptyState({ lead: NO_SECURITY_LEAD, rest: NO_SECURITY_REST });
+function mountEmpty(root: HTMLElement, ctx: WidgetMountContext): ChartHandle {
+  const empty = EmptyState(missingSecurityText(ctx) ?? { lead: NO_SECURITY_LEAD, rest: NO_SECURITY_REST });
   root.append(empty.el);
   root.classList.add("is-empty");
   let gone = false;

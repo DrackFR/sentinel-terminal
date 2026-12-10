@@ -237,7 +237,7 @@ export function mountTv(container: HTMLElement, ctx: WidgetMountContext): { unmo
       const a = answer;
       if (hostError === "UNSUPPORTED_HANDLE") lines.push(h("p", "brd-tv__msg", "This handle has characters the host cannot look up; save the channel page link (/channel/UC…) instead."));
       else if (hostError !== null) lines.push(h("p", "brd-tv__msg", `The host did not answer (${reasonText(hostError)}).`));
-      else if (a !== null && a.state === "unavailable" && needsPersonalUse(a.reason)) lines.push(h("p", "brd-tv__msg", "What a YouTube channel is showing comes from YouTube's own page: a personal-use source, off by default. Turn personal-use sources on in Settings, or save a video link."));
+      else if (a !== null && a.state === "unavailable" && needsPersonalUse(a.reason)) lines.push(h("p", "brd-tv__msg", "What a YouTube channel is showing comes from YouTube's own page: a personal-use source, switched off in SET. Turn personal-use sources back on in SET, or save a video link."));
       else if (a !== null && a.notes["status"] === "offline") lines.push(h("p", "brd-tv__msg", "The channel is not live now; Watch opens its page."));
     }
     lines.push(h("p", "brd-tv__note", "Streams open in your browser: the desktop's content policy admits no remote player."));

@@ -60,7 +60,7 @@ export function venueStatement(venue: Venue, reason: string | null): { lead: str
   if (venue === "kalshi" && (reason === "NO_SOURCE" || reason === "OPT_IN_REQUIRED"))
     return {
       lead: "Kalshi is off.",
-      rest: "Kalshi's terms allow its data only for a member's own use, so it runs as a personal-use source, off by default. Turn on personal-use sources in Settings. Nothing from Kalshi is ever stored.",
+      rest: "Kalshi's terms allow its data only for a member's own use, so it runs as a personal-use source, switched off in SET. Turn personal-use sources back on in SET. Nothing from Kalshi is ever stored.",
     };
   return reasonStatement(reason, "prediction markets");
 }

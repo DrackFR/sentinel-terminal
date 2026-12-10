@@ -6,6 +6,7 @@
 // listings) and re-reads ref.profile / ref.snapshot; a live profile hides the EPS estimates and
 // analyst ratings cards (no source yet). Demo labelling is per region: the panel says "Demo data"
 // only when every shown data region is demo, otherwise each demo region carries its own label.
+import { missingSecurityText } from "../data/identity-status";
 import { csvText } from "../chart/core/csv";
 import "./des.css";
 import type { WidgetMountContext } from "../../../registry/contracts";
@@ -201,7 +202,7 @@ export function mountDes(container: HTMLElement, ctx: WidgetMountContext): DesHa
 
   const figi = ctx.canonicalFigi;
   if (figi === undefined || figi === "") {
-    const empty = EmptyState({ lead: NO_SECURITY_LEAD, rest: NO_SECURITY_REST });
+    const empty = EmptyState(missingSecurityText(ctx) ?? { lead: NO_SECURITY_LEAD, rest: NO_SECURITY_REST });
     root.classList.add("des--empty");
     root.append(empty.el);
     return {

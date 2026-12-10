@@ -365,7 +365,7 @@ export class PanelView {
       // A widget without a data feed keeps its badge hidden and never arms the STALE timer.
       if (!this.feedless) this.renderFreshness(state.freshness);
     }
-    const key = `${state.commandCode}|${state.invokedCode}|${state.figi ?? ""}|${state.symbol ?? ""}|${state.modifier ?? ""}|${state.group}`;
+    const key = `${state.commandCode}|${state.invokedCode}|${state.figi ?? ""}|${state.symbol ?? ""}|${state.modifier ?? ""}|${state.group}|${state.identityStatus ?? ""}`;
     if (key !== this.mountKey) {
       this.mountKey = key;
       this.remount(state);
@@ -931,6 +931,10 @@ export class PanelView {
     }
     if (state.figi !== undefined) ctx.canonicalFigi = state.figi;
     if (state.symbol !== undefined) ctx.symbolDisplay = state.symbol;
+    if (state.symbol !== undefined && state.figi === undefined) {
+      // A typed symbol without a FIGI: still resolving on a live host, or not found (no listing).
+      ctx.identityStatus = state.identityStatus ?? (this.env.registry.resolveIdentity !== undefined && !this.env.registry.usingMockDataHub ? "resolving" : "unresolved");
+    }
     if (state.modifier !== undefined) ctx.modifier = state.modifier;
     // C5: the live identity resolver (set only on a real DataHub), so a widget can resolve what the
     // user types into it (QM's add field). Read-only: it never changes the layout.

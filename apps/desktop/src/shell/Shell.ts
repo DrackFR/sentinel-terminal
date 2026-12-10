@@ -365,15 +365,20 @@ export class Shell {
     const tracked: Promise<void> = new Promise<CanonicalIdentity | undefined>((resolve) => resolve(resolver(query)))
       .then(
         (identity) => {
-          if (identity === undefined) return;
+          if (identity === undefined) {
+            layout.markIdentityUnresolved(panelId, expectedSymbol);
+            return;
+          }
           if (!isCanonicalIdentity(identity)) {
             log.warn("identity resolution returned an invalid identity; ignored", { panel: panelId });
+            layout.markIdentityUnresolved(panelId, expectedSymbol);
             return;
           }
           layout.applyResolvedIdentity(panelId, expectedSymbol, identity);
         },
         () => {
           log.warn("identity resolution failed", { panel: panelId });
+          layout.markIdentityUnresolved(panelId, expectedSymbol);
         },
       )
       .finally(() => {

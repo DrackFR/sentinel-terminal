@@ -48,7 +48,7 @@ export function reasonStatement(reason: string | null, what: string): { lead: st
   if (reason === null) return null;
   if (reason === NOT_KNOWN_AS_OF) return { lead: `Loading ${what}…`, rest: "The first fetch is still running; the panel asks again on its own." };
   if (needsPersonalUse(reason))
-    return { lead: `No source for ${what}.`, rest: "This panel's only source is personal use, off by default. Turn on personal-use sources in Settings." };
+    return { lead: `No source for ${what}.`, rest: "This panel's only source is personal use, switched off in SET. Turn personal-use sources back on in SET." };
   if (reason === "NOT_COVERED")
     return { lead: `${what[0]?.toUpperCase() ?? ""}${what.slice(1)} are not covered for this market.`, rest: "No wired source covers this market, so nothing is shown." };
   if (reason === "MISSING_CREDENTIAL" || reason === "VAULT_LOCKED")

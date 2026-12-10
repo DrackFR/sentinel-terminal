@@ -101,6 +101,8 @@ export interface PanelState {
   figiOrigin?: "mock" | "verified";
   /** Last active function tab (PanelHost). */
   functionTab?: string;
+  /** Live identity resolution of a typed symbol that has no FIGI yet (transient, never saved). */
+  identityStatus?: "unresolved";
 }
 
 /** Full data identity of a panel / ticker group (Rule D1). */
@@ -719,6 +721,7 @@ export class LayoutManager {
    * deleted). D5: a changed symbol or FIGI drops the old badge back to pending/STALE.
    */
   private static applyIdentity(panel: PanelState, identity: PanelIdentity): void {
+    delete panel.identityStatus;
     const changed = panel.symbol !== identity.symbol || panel.figi !== identity.figi;
     panel.symbol = identity.symbol;
     panel.figi = identity.figi;
@@ -859,6 +862,19 @@ export class LayoutManager {
       this.propagate(panel.group, full);
     }
     this.notify();
+    return true;
+  }
+
+  /**
+   * Marks a panel whose typed symbol could not be resolved to a listing (no undo entry), so its
+   * widget can say so instead of "no security". No-op when the symbol changed meanwhile.
+   */
+  markIdentityUnresolved(panelId: string, expectedSymbol: string): boolean {
+    const panel = this.getPanel(panelId);
+    if (panel === undefined || panel.symbol !== expectedSymbol || panel.figi !== undefined) return false;
+    if (panel.identityStatus === "unresolved") return true;
+    panel.identityStatus = "unresolved";
+    this.notify(false);
     return true;
   }
 

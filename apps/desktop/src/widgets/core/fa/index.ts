@@ -4,6 +4,7 @@
 // `fa.statements` read through `fetch_dataset_arrow` (latest-known values at `asOfUtc = now`, D3),
 // after asking the composition host to sync the issuer's filings once per mount (a symbol change
 // remounts), re-read on `completed` / `fresh`. No demo fixture: FA shows live filings or a statement.
+import { missingSecurityText } from "../data/identity-status";
 import "./fa.css";
 import { csvText } from "../chart/core/csv";
 import type { WidgetMountContext } from "../../../registry/contracts";
@@ -107,7 +108,7 @@ export function mountFa(container: HTMLElement, ctx: WidgetMountContext): FaHand
 
   const figi = ctx.canonicalFigi;
   if (figi === undefined || figi === "") {
-    const empty = EmptyState({ lead: NO_SECURITY_LEAD, rest: NO_SECURITY_REST });
+    const empty = EmptyState(missingSecurityText(ctx) ?? { lead: NO_SECURITY_LEAD, rest: NO_SECURITY_REST });
     root.append(empty.el);
     return {
       ready: Promise.resolve(),

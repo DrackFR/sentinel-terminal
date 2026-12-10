@@ -60,8 +60,9 @@ pub struct HostConfig {
     /// after a completed job (`force` bypasses it); range `0..=604_800_000`.
     pub macro_calendar_cooldown_ms: u32,
     /// The single personal-use switch (owner decision 2026-12-09): routes unofficial
-    /// personal-use sources (Yahoo) after the BYOK providers. Off by default; while off,
-    /// no personal-use source is built, routed or granted network access.
+    /// personal-use sources (Yahoo) after the BYOK providers. **On by default** (owner decision
+    /// 2026-12-10); while switched off in SET (`false`), no personal-use source is built, routed or
+    /// granted network access.
     pub personal_use_sources_enabled: bool,
 }
 
@@ -88,7 +89,7 @@ impl Default for HostConfig {
             fundamentals_br_itr_years: 2,
             macro_series_cooldown_ms: 21_600_000,
             macro_calendar_cooldown_ms: 86_400_000,
-            personal_use_sources_enabled: false,
+            personal_use_sources_enabled: true,
         }
     }
 }
@@ -262,11 +263,17 @@ mod tests {
         assert_eq!(defaults.macro_series_cooldown_ms, 6 * 3_600_000);
         assert_eq!(defaults.macro_calendar_cooldown_ms, 24 * 3_600_000);
         assert!(
-            !defaults.personal_use_sources_enabled,
-            "personal use is off by default"
+            defaults.personal_use_sources_enabled,
+            "personal use is on by default (owner decision 2026-12-10)"
         );
         assert!(
-            HostConfig::from_toml("personal_use_sources_enabled = true\n")
+            HostConfig::from_toml("heartbeat_interval_ms = 2000\n")
+                .unwrap()
+                .personal_use_sources_enabled,
+            "a host.toml without the line keeps personal use on"
+        );
+        assert!(
+            !HostConfig::from_toml("personal_use_sources_enabled = false\n")
                 .unwrap()
                 .personal_use_sources_enabled
         );

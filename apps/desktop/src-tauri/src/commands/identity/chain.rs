@@ -309,10 +309,54 @@ fn aliases_from_remote_hit(
     out
 }
 
-/// Resolution chain of SPEC-0025 §4.5.2 (including A1.5 step 3b).
+/// Home listing of a bare ticker typed without an exchange: a B3-shaped ticker
+/// (`PETR4`, `VALE3`, `TAEE11`) lists on B3, a plain letter ticker (`AAPL`, `BRK.B`) on the
+/// US composite. `None` for anything else (FIGIs, ISINs, crypto pairs, typed qualifiers).
+#[must_use]
+pub fn home_exchange(symbol: &str, asset_class: Option<&str>) -> Option<&'static str> {
+    if let Some(ac) = asset_class {
+        if !matches!(ac.trim().to_ascii_uppercase().as_str(), "EQ" | "ETF") {
+            return None;
+        }
+    }
+    let s = symbol.trim().to_ascii_uppercase();
+    let bytes = s.as_bytes();
+    let letters = bytes.iter().take_while(|b| b.is_ascii_uppercase()).count();
+    let digits = &bytes[letters..];
+    if letters == 4 && (1..=2).contains(&digits.len()) && digits.iter().all(u8::is_ascii_digit) {
+        return Some("B3");
+    }
+    let us_shape = (1..=5).contains(&letters)
+        && (digits.is_empty()
+            || (digits.len() == 2 && digits[0] == b'.' && digits[1].is_ascii_uppercase()));
+    us_shape.then_some("US")
+}
+
+/// Resolution chain of SPEC-0025 §4.5.2 (including A1.5 step 3b), then — for a bare ticker
+/// typed without an exchange that did not resolve uniquely — the same chain scoped to its
+/// home listing ([`home_exchange`]), so `PETR4 G` charts PETR4 on B3 and `AAPL G` the US line.
 ///
 /// Read-only on storage and user state; never logs typed text or identifiers (Rule S5).
 pub async fn resolve(
+    state: &AppState,
+    query: &IdentityQueryDto,
+) -> Result<Option<ResolvedIdentityDto>, IpcError> {
+    let first = resolve_once(state, query).await?;
+    if first.is_some() || query.exchange.as_deref().is_some_and(|e| !e.trim().is_empty()) {
+        return Ok(first);
+    }
+    let Some(home) = home_exchange(&query.symbol, query.asset_class.as_deref()) else {
+        return Ok(first);
+    };
+    let scoped = IdentityQueryDto {
+        symbol: query.symbol.clone(),
+        exchange: Some(home.to_owned()),
+        asset_class: query.asset_class.clone(),
+    };
+    resolve_once(state, &scoped).await
+}
+
+async fn resolve_once(
     state: &AppState,
     query: &IdentityQueryDto,
 ) -> Result<Option<ResolvedIdentityDto>, IpcError> {
