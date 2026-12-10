@@ -105,11 +105,11 @@ pub fn neutral_closes(bars: &[DayBar]) -> (Vec<(Date, f64)>, Vec<SplitLikeMove>)
     (v.iter().map(|b| (b.date, b.close)).collect(), moves)
 }
 
-fn mean(xs: &[f64]) -> Option<f64> {
+pub(crate) fn mean(xs: &[f64]) -> Option<f64> {
     (!xs.is_empty()).then(|| xs.iter().sum::<f64>() / xs.len() as f64)
 }
 
-fn stdev(xs: &[f64]) -> Option<f64> {
+pub(crate) fn stdev(xs: &[f64]) -> Option<f64> {
     if xs.len() < 2 {
         return None;
     }
@@ -119,7 +119,7 @@ fn stdev(xs: &[f64]) -> Option<f64> {
 }
 
 /// Linear-interpolated quantile of sorted values (`q` in `0..=1`).
-fn quantile(sorted: &[f64], q: f64) -> Option<f64> {
+pub(crate) fn quantile(sorted: &[f64], q: f64) -> Option<f64> {
     if sorted.is_empty() {
         return None;
     }
@@ -130,7 +130,7 @@ fn quantile(sorted: &[f64], q: f64) -> Option<f64> {
     Some(sorted[lo] * (1.0 - w) + sorted[hi] * w)
 }
 
-fn median(xs: &[f64]) -> Option<f64> {
+pub(crate) fn median(xs: &[f64]) -> Option<f64> {
     let mut s = xs.to_vec();
     s.sort_by(f64::total_cmp);
     quantile(&s, 0.5)
@@ -1010,13 +1010,13 @@ pub fn breadth_summary(rows: &[BreadthMember]) -> BreadthSummary {
 // ------------------------------------------------------------------ Arrow
 
 /// One column of a [`table`].
-enum Col {
+pub(crate) enum Col {
     F64(Vec<Option<f64>>),
     I32(Vec<Option<i32>>),
     Str(Vec<Option<String>>),
 }
 
-fn table(cols: Vec<(&str, Col)>) -> Result<RecordBatch, ArrowError> {
+pub(crate) fn table(cols: Vec<(&str, Col)>) -> Result<RecordBatch, ArrowError> {
     let mut fields = Vec::with_capacity(cols.len());
     let mut arrays: Vec<ArrayRef> = Vec::with_capacity(cols.len());
     for (name, col) in cols {
@@ -1050,11 +1050,11 @@ fn table(cols: Vec<(&str, Col)>) -> Result<RecordBatch, ArrowError> {
     RecordBatch::try_new(Arc::new(Schema::new(fields)), arrays)
 }
 
-fn dates<T>(rows: &[T], f: impl Fn(&T) -> Date) -> Col {
+pub(crate) fn dates<T>(rows: &[T], f: impl Fn(&T) -> Date) -> Col {
     Col::Str(rows.iter().map(|r| Some(f(r).to_string())).collect())
 }
 
-fn nums<T>(rows: &[T], f: impl Fn(&T) -> Option<f64>) -> Col {
+pub(crate) fn nums<T>(rows: &[T], f: impl Fn(&T) -> Option<f64>) -> Col {
     Col::F64(rows.iter().map(f).collect())
 }
 

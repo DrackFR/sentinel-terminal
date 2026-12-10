@@ -76,18 +76,22 @@ pub fn is_chart_dataset(dataset: &str) -> bool {
     CHART_DATASETS.contains(&dataset)
 }
 
-fn param<'a>(args: &'a DatasetArrowArgs, name: &str) -> Option<&'a str> {
+pub(crate) fn param<'a>(args: &'a DatasetArrowArgs, name: &str) -> Option<&'a str> {
     args.params
         .get(name)
         .map(|v| v.trim())
         .filter(|v| !v.is_empty())
 }
 
-fn figi(value: &str, field: &str) -> Result<Figi, IpcError> {
+pub(crate) fn figi(value: &str, field: &str) -> Result<Figi, IpcError> {
     Figi::parse(value.trim()).map_err(|_| IpcError::invalid_argument(field, "not a valid FIGI"))
 }
 
-fn figi_list(value: Option<&str>, field: &str, max: usize) -> Result<Vec<Figi>, IpcError> {
+pub(crate) fn figi_list(
+    value: Option<&str>,
+    field: &str,
+    max: usize,
+) -> Result<Vec<Figi>, IpcError> {
     let list: Vec<Figi> = value
         .unwrap_or_default()
         .split(',')
@@ -100,7 +104,7 @@ fn figi_list(value: Option<&str>, field: &str, max: usize) -> Result<Vec<Figi>, 
     Ok(list)
 }
 
-fn bounded(
+pub(crate) fn bounded(
     args: &DatasetArrowArgs,
     name: &str,
     lo: usize,
@@ -117,7 +121,7 @@ fn bounded(
     }
 }
 
-fn from_date(args: &DatasetArrowArgs) -> Result<Option<Date>, IpcError> {
+pub(crate) fn from_date(args: &DatasetArrowArgs) -> Result<Option<Date>, IpcError> {
     param(args, "from")
         .map(|v| parse_date("from", v))
         .transpose()
@@ -125,19 +129,19 @@ fn from_date(args: &DatasetArrowArgs) -> Result<Option<Date>, IpcError> {
 
 /// One listing's stored bars known at `as_of`, split-neutral, with the moves found and
 /// whether a personal-use source served any of them.
-struct Series {
-    bars: Vec<DayBar>,
-    splits: Vec<SplitLikeMove>,
-    personal: bool,
+pub(crate) struct Series {
+    pub(crate) bars: Vec<DayBar>,
+    pub(crate) splits: Vec<SplitLikeMove>,
+    pub(crate) personal: bool,
 }
 
 impl Series {
-    fn closes(&self) -> Vec<(Date, f64)> {
+    pub(crate) fn closes(&self) -> Vec<(Date, f64)> {
         self.bars.iter().map(|b| (b.date, b.close)).collect()
     }
 }
 
-async fn read_series(
+pub(crate) async fn read_series(
     storage: &StorageHandles,
     figi: &Figi,
     as_of: jiff::Timestamp,
@@ -185,7 +189,7 @@ async fn read_series(
     })
 }
 
-fn splits_json(series: &[&Series]) -> Value {
+pub(crate) fn splits_json(series: &[&Series]) -> Value {
     Value::Array(
         series
             .iter()
@@ -196,7 +200,11 @@ fn splits_json(series: &[&Series]) -> Value {
 }
 
 /// `batch` with the status JSON (and the personal-use label when `personal`, D5).
-fn finish(batch: RecordBatch, status: &Value, personal: bool) -> Result<RecordBatch, IpcError> {
+pub(crate) fn finish(
+    batch: RecordBatch,
+    status: &Value,
+    personal: bool,
+) -> Result<RecordBatch, IpcError> {
     let mut meta =
         std::collections::HashMap::from([(STATUS_METADATA_KEY.to_owned(), status.to_string())]);
     if personal {
@@ -211,7 +219,7 @@ fn finish(batch: RecordBatch, status: &Value, personal: bool) -> Result<RecordBa
         .map_err(|_| IpcError::internal("arrow_encode"))
 }
 
-fn arrow<E>(_: E) -> IpcError {
+pub(crate) fn arrow<E>(_: E) -> IpcError {
     IpcError::internal("arrow_encode")
 }
 
