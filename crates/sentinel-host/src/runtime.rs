@@ -400,6 +400,67 @@ impl HostRuntimeBuilder {
                 ),
             ),
         ));
+        // `KALSHI`/`POLY` (SPEC-0021 A6). Kalshi's Developer Agreement limits its data to a
+        // member's own use: it runs only as a personal-use source (its opt-in is granted
+        // for the session while the setting is on, never persisted) and on demand with no
+        // host cache (SPEC-0036 A1). Polymarket's public data is always served.
+        let personal_use = self.config.personal_use_sources_enabled
+            && sentinel_providers::personal::personal_use_allowed();
+        let kalshi = if personal_use {
+            registry.grant_opt_in(OptInGrant {
+                provider: ProviderId::new("kalshi")
+                    .map_err(|_| HostError::Internal("provider id"))?,
+                granted_at: clock.now(),
+            });
+            Some(
+                sentinel_providers::stream::prediction_rest::KalshiRest::new(
+                    registry_gateway("kalshi")?,
+                    sentinel_providers::stream::prediction_rest::KALSHI_API,
+                ),
+            )
+        } else {
+            None
+        };
+        let prediction = Arc::new(crate::market::prediction::PredictionService::new(
+            Arc::clone(&clock),
+            kalshi,
+            Some(
+                sentinel_providers::stream::prediction_rest::PolymarketRest::new(
+                    registry_gateway("polymarket")?,
+                    sentinel_providers::stream::prediction_rest::POLYMARKET_GAMMA,
+                    sentinel_providers::stream::prediction_rest::POLYMARKET_CLOB,
+                ),
+            ),
+        ));
+        // `IPO` (Nasdaq.com calendar, personal use), `HALT` (the official, keyless Nasdaq
+        // Trader RSS; no registry manifest, one polite bucket like the news feeds) and
+        // `TREND` (Yahoo, personal use).
+        let ipo = if personal_use {
+            Some(sentinel_providers::personal::nasdaq::NasdaqIpo::new(
+                personal_gateway("nasdaq")?,
+                sentinel_providers::personal::nasdaq::NASDAQ_API,
+            ))
+        } else {
+            None
+        };
+        let halts = sentinel_providers::official::nasdaq_halts::NasdaqHalts::new(
+            Arc::new(sentinel_providers::HttpGateway::with_transport(
+                Arc::clone(&transport),
+                sentinel_providers::RateLimiter::token_bucket(2, 0.2)
+                    .map_err(|_| HostError::Internal("halts limiter"))?,
+            )),
+            sentinel_providers::official::nasdaq_halts::HALTS_URL,
+        );
+        let events_svc = Arc::new(crate::market::events::EventsService::new(
+            Arc::clone(&clock),
+            ipo,
+            Some(halts),
+            market_yahoo.clone(),
+        ));
+        let security_news = Arc::new(crate::market::news_security::SecurityNewsService::new(
+            Arc::clone(&clock),
+            market_yahoo.clone(),
+        ));
         let all_quotes = Arc::new(crate::market::allq::AllQuotesService::new(
             Arc::clone(&clock),
             Some(sentinel_providers::stream::perps::rest::BinanceRest::new(
@@ -515,6 +576,9 @@ impl HostRuntimeBuilder {
             fx,
             perp,
             all_quotes,
+            prediction,
+            events_svc,
+            security_news,
             shutdown_tx,
             parquet_root: self.storage.parquet_root.clone(),
             #[cfg(sentinel_has_rosetta)]
@@ -589,6 +653,9 @@ pub struct HostInner {
     pub(crate) fx: Arc<crate::market::fx::FxService>,
     pub(crate) perp: Arc<crate::market::perp::PerpService>,
     pub(crate) all_quotes: Arc<crate::market::allq::AllQuotesService>,
+    pub(crate) prediction: Arc<crate::market::prediction::PredictionService>,
+    pub(crate) events_svc: Arc<crate::market::events::EventsService>,
+    pub(crate) security_news: Arc<crate::market::news_security::SecurityNewsService>,
     pub(crate) news: Arc<crate::market::news::NewsService>,
     pub(crate) cb: Arc<crate::market::cb::CbService>,
     shutdown_tx: watch::Sender<bool>,

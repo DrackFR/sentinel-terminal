@@ -21,6 +21,7 @@ pub mod kalshi;
 mod perf;
 pub mod perps;
 pub mod polymarket;
+pub mod prediction_rest;
 pub mod recorder;
 pub mod ws_supervisor;
 

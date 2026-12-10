@@ -57,6 +57,7 @@ pub mod econ_calendar;
 pub mod entity;
 pub mod equity;
 pub mod error;
+pub mod events_wire;
 pub mod freshness;
 pub mod fundamentals;
 pub mod kpi;

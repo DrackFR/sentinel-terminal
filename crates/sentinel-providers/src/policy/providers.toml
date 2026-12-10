@@ -758,3 +758,24 @@ max = 1
 per_s = 1
 burst = 1
 unit = "request"
+
+[providers.nasdaq]
+tos_class = "personal_use"
+export_class = "personal_use"
+licence = "LicenseRef-Nasdaq-Personal-Use"
+ai_exposure = "never"
+notice = "Unofficial Nasdaq.com IPO calendar endpoint — personal use only, off by default, never in distributed builds."
+terms_url = "https://www.nasdaq.com/terms-of-use"
+unverified = ["licence", "tos_class"]
+fetch_mode = "opt_in_download"
+default_enabled = false
+canary_gap = "personal-use unofficial source; offline synthetic fixtures only"
+fixtures_gap = "synthetic inline fixtures in src/personal/nasdaq/mod.rs (never real Nasdaq captures)"
+implemented = true
+
+[[providers.nasdaq.limits]]
+credential = "none"
+max = 1
+per_s = 2
+burst = 1
+unit = "request"

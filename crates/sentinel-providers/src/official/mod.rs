@@ -6,3 +6,4 @@ pub mod clock;
 pub(crate) mod common;
 pub mod fred_alfred;
 pub mod ibge;
+pub mod nasdaq_halts;
