@@ -1,14 +1,15 @@
 /* Batch W AI panels: functional layout only (the visual design is redone later). Tokens only, no hex. */
 .ai .mon-content { display: flex; flex-direction: column; gap: 8px; overflow: auto; }
 .ai-form { display: flex; }
-.ai-prompt { flex: 1; min-height: 3.5em; resize: vertical; background: var(--bg); color: inherit; font: inherit; border: 1px solid var(--line); padding: 4px 6px; }
-.ai-statement, .ai-hint, .ai-meta, .ai-ctx-head { opacity: 0.85; }
+.ai-prompt { flex: 1; min-height: 3.5em; resize: vertical; background: var(--surface); color: var(--text); font: inherit; font-family: var(--stack-prose); border: 1px solid var(--line); border-radius: var(--radius); padding: 4px 6px; }
+.ai-prompt:focus { outline: none; border-color: var(--accent-line); color: var(--text-strong); }
+.ai-statement, .ai-hint, .ai-meta, .ai-ctx-head { color: var(--text-muted); }
 .ai-ctx { margin: 0; padding-left: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
-.ai-ctx__src { opacity: 0.7; font-variant-numeric: tabular-nums; }
+.ai-ctx__src { color: var(--text-faint); font-family: var(--stack-num); font-variant-numeric: tabular-nums; }
 .ib-messages { flex: 1; overflow: auto; display: flex; flex-direction: column; gap: 4px; }
 .ib-msg { display: flex; gap: 8px; }
-.ib-msg__meta { opacity: 0.6; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.ib-msg--ai .ib-msg__text { opacity: 0.9; font-style: italic; }
+.ib-msg__meta { color: var(--text-faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ib-msg--ai .ib-msg__text { color: var(--text-muted); font-style: italic; }
 .ib-compose { display: flex; gap: 6px; }
 .ib-compose .ui-input { flex: 1; }
 /* AI answers and chat messages are reading surfaces: the prose font role. */

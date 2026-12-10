@@ -21,4 +21,4 @@
 .tools__tile-last { font-size: var(--fs-title); font-family: var(--font-chip); }
 .tools__tile[data-tone="up"] .tools__tile-chg { color: var(--up, green); }
 .tools__tile[data-tone="down"] .tools__tile-chg { color: var(--down, red); }
-.nav__chip.is-on { border-color: var(--accent); color: var(--accent); }
+.nav__chip.is-on { background: var(--select); border-color: var(--select); color: var(--text-strong); }

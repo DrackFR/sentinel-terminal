@@ -176,6 +176,21 @@ describe("IMAP", () => {
     w.unmount();
   });
 
+  it("repaints on a theme change (sentinel:themechange) and stops after unmount", async () => {
+    const { w } = mount("IMAP", mockHub());
+    await settle();
+    const before = painted.length;
+    expect(before).toBeGreaterThan(0);
+    document.dispatchEvent(new Event("sentinel:themechange"));
+    await new Promise((r) => setTimeout(r, 40));
+    expect(painted.length).toBeGreaterThan(before);
+    w.unmount();
+    const after = painted.length;
+    document.dispatchEvent(new Event("sentinel:themechange"));
+    await new Promise((r) => setTimeout(r, 40));
+    expect(painted.length).toBe(after);
+  });
+
   it("states personal use is needed, and the host-down case", async () => {
     const off = encodeTable([{ name: "instrument", type: "utf8", values: [] }], {
       [STATUS_KEY]: JSON.stringify({ state: "unavailable", reason: "NO_SOURCE", source: null, personal_use: false, known_at: null, delay_minutes: null, index: "SPX", refreshing: false, index_chg_pct: null }),
