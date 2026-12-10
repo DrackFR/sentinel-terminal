@@ -779,3 +779,24 @@ max = 1
 per_s = 2
 burst = 1
 unit = "request"
+
+[providers.youtube]
+tos_class = "personal_use"
+export_class = "personal_use"
+licence = "LicenseRef-YouTube-Personal-Use"
+ai_exposure = "never"
+notice = "Unofficial read of a public YouTube channel's live page (TV) — personal use only, off by default, never in distributed builds."
+terms_url = "https://www.youtube.com/t/terms"
+unverified = ["licence", "tos_class"]
+fetch_mode = "opt_in_download"
+default_enabled = false
+canary_gap = "personal-use unofficial source; offline synthetic fixtures only"
+fixtures_gap = "synthetic inline fixtures in src/personal/youtube/mod.rs (never real YouTube captures)"
+implemented = true
+
+[[providers.youtube.limits]]
+credential = "none"
+max = 1
+per_s = 2
+burst = 2
+unit = "request"

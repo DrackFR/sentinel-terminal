@@ -18,12 +18,14 @@ use crate::registry::ProviderRegistry;
 pub mod nasdaq;
 pub mod tradingview;
 pub mod yahoo;
+pub mod youtube;
 
 /// All bundled personal-use `(connector directory, manifest source)` pairs.
-pub const PERSONAL_BUNDLED: [(&str, &str); 3] = [
+pub const PERSONAL_BUNDLED: [(&str, &str); 4] = [
     ("yahoo", yahoo::YAHOO_TOML),
     ("tradingview", tradingview::TRADINGVIEW_TOML),
     ("nasdaq", nasdaq::NASDAQ_TOML),
+    ("youtube", youtube::YOUTUBE_TOML),
 ];
 
 /// Parses and validates every bundled personal-use provider manifest.
@@ -73,7 +75,7 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/personal");
         let parsed = bundled_personal_manifests().unwrap();
         let ids: Vec<&str> = parsed.iter().map(|m| m.id.as_str()).collect();
-        assert_eq!(ids, ["yahoo", "tradingview", "nasdaq"]);
+        assert_eq!(ids, ["yahoo", "tradingview", "nasdaq", "youtube"]);
         for m in &parsed {
             assert_eq!(m.use_class, UseClass::PersonalUse);
             assert!(!m.commercial_redistribution_allowed);

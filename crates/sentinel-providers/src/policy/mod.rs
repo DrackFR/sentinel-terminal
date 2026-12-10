@@ -383,7 +383,7 @@ mod tests {
     #[test]
     fn embedded_file_parses_and_fits_the_budget() {
         let p = policy().unwrap();
-        assert_eq!(p.len(), 36, "{}", p.len());
+        assert_eq!(p.len(), 37, "{}", p.len());
         assert!(
             PROVIDERS_TOML.len() <= 64 * 1024,
             "§5: embedded file <= 64 KiB"

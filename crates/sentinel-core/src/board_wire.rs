@@ -32,6 +32,10 @@ pub const BOARDS_S: [&str; 9] = [
     "swap", "bond", "td", "deb", "auct", "cred", "crpr", "termp", "trace",
 ];
 
+/// Boards of the parity batch W (news signals and research tools), answered by the
+/// host's research service.
+pub const BOARDS_W: [&str; 5] = ["nsig", "alrt", "aiod", "brief", "bi"];
+
 /// Boards of the parity batch T (FX and global flows; `allqfx` = the FX contributors of
 /// `ALLQ`).
 pub const BOARDS_T: [&str; 10] = [
@@ -45,6 +49,9 @@ pub const BOARDS_U: [&str; 8] = [
 /// The board whose key is a formula ([`is_formula_text`]).
 pub const FORMULA_BOARD: &str = "form";
 
+/// Boards of the parity batch V (maps, trade and pricers).
+pub const BOARDS_V: [&str; 7] = ["yasq", "cdsw", "swpm", "tran", "geo", "map", "tv"];
+
 /// `true` when `board` is served by `market.board`.
 #[must_use]
 pub fn is_board(board: &str) -> bool {
@@ -54,6 +61,8 @@ pub fn is_board(board: &str) -> bool {
         || BOARDS_S.contains(&board)
         || BOARDS_T.contains(&board)
         || BOARDS_U.contains(&board)
+        || BOARDS_V.contains(&board)
+        || BOARDS_W.contains(&board)
 }
 
 /// A `FORM` key: 1–200 of the board-text characters plus `( ) + , ^`.
@@ -102,7 +111,8 @@ pub fn is_board_name(name: &str) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BoardReq {
-    /// One of [`BOARDS`], [`BOARDS_N`], [`BOARDS_Q`], [`BOARDS_S`], [`BOARDS_T`] or [`BOARDS_U`].
+    /// One of [`BOARDS`], [`BOARDS_N`], [`BOARDS_Q`], [`BOARDS_S`], [`BOARDS_T`], [`BOARDS_U`],
+    /// [`BOARDS_V`] or [`BOARDS_W`].
     pub board: String,
     /// The board's subject (a root, an underlying, a dataset id, a view; `*` = default).
     pub key: String,

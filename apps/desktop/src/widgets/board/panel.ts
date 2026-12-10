@@ -16,7 +16,7 @@ import { decodeBoard, queryBoard, unsettledBoard, type Board, type BoardAnswer, 
 
 const REFRESH_MS = 2_000;
 
-export type ColKind = "text" | "num" | "int" | "compact" | "pct" | "signed" | "signedPct" | "date";
+export type ColKind = "text" | "num" | "int" | "compact" | "pct" | "signed" | "signedPct" | "date" | "datetime";
 
 export interface ColDef {
   readonly id: string;
@@ -84,6 +84,8 @@ export interface BoardSpec {
   readonly detail?: (a: BoardAnswer, rows: readonly BoardRow[]) => string;
   /** A row activation that changes the subject (COT screen → contract history). */
   readonly drill?: (row: BoardRow) => string | null;
+  /** A row activation that opens a link in the browser (https only; TRAN filings, GEO headlines). */
+  readonly open?: (row: BoardRow) => string | null;
 }
 
 /** Text of a cell for a column kind. */
@@ -103,6 +105,8 @@ export function cellText(v: number | string | null | undefined, kind: ColKind = 
       return `${fmtSigned(v, dp)}%`;
     case "date":
       return new Date(v).toISOString().slice(0, 10);
+    case "datetime":
+      return `${new Date(v).toISOString().slice(0, 16).replace("T", " ")} UTC`;
     case "text":
       return String(v);
     default:
@@ -267,12 +271,18 @@ export function mountBoard(spec: BoardSpec) {
           rows: [],
           rowKey: (r) => keyed.get(r) ?? "",
           size: "xs",
-          ...(spec.drill !== undefined
+          ...(spec.drill !== undefined || spec.open !== undefined
             ? {
                 onActivate: (k: string) => {
                   const row = [...keyed.entries()].find(([, rk]) => rk === k)?.[0];
-                  const next = row !== undefined ? spec.drill?.(row) : null;
-                  if (next !== null && next !== undefined) setKey(next);
+                  if (row === undefined) return;
+                  const url = spec.open?.(row) ?? null;
+                  if (url !== null && url.startsWith("https://")) {
+                    ctx.openExternalUrl?.(url);
+                    return;
+                  }
+                  const next = spec.drill?.(row) ?? null;
+                  if (next !== null) setKey(next);
                 },
               }
             : {}),

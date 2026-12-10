@@ -43,6 +43,7 @@ pub use crate::derivs_wire::*;
 pub use crate::events_wire::*;
 pub use crate::funds_wire::*;
 pub use crate::portfolio_wire::*;
+pub use crate::research_wire::*;
 
 /// Role of an authenticated `SHP1` client (SPEC-0026 §4.3.4 `ClientRole` RBAC).
 ///
@@ -1284,6 +1285,8 @@ pub enum ControlOp {
     PortfolioWrite,
     /// `portfolio.board` (parity batch R; Desktop only)
     PortfolioBoard,
+    /// `ai.ask` (parity batch W; Desktop only)
+    AiAsk,
     /// `mcp.read` (parity batch X; Desktop and Squant: the MCP bridge's read-only tools)
     McpRead,
     /// `mcp.manage` (parity batch X; Desktop only)
@@ -1292,7 +1295,7 @@ pub enum ControlOp {
 
 impl ControlOp {
     /// Every op, in §4.3.4 table order with the M1 ops after their family.
-    pub const ALL: [Self; 58] = [
+    pub const ALL: [Self; 59] = [
         Self::HealthPing,
         Self::DataHubSubscribe,
         Self::DataHubUnsubscribe,
@@ -1349,6 +1352,7 @@ impl ControlOp {
         Self::CompanyData,
         Self::PortfolioWrite,
         Self::PortfolioBoard,
+        Self::AiAsk,
         Self::McpRead,
         Self::McpManage,
     ];
@@ -1413,6 +1417,7 @@ impl ControlOp {
             Self::CompanyData => OP_COMPANY_DATA,
             Self::PortfolioWrite => OP_PORTFOLIO_WRITE,
             Self::PortfolioBoard => OP_PORTFOLIO_BOARD,
+            Self::AiAsk => crate::research_wire::OP_AI_ASK,
             Self::McpRead => crate::mcp_wire::OP_MCP_READ,
             Self::McpManage => crate::mcp_wire::OP_MCP_MANAGE,
         }
@@ -1481,6 +1486,7 @@ impl ControlOp {
             | Self::CompanyData
             | Self::PortfolioWrite
             | Self::PortfolioBoard
+            | Self::AiAsk
             | Self::McpManage => {
                 matches!(role, ClientRole::Desktop)
             }
@@ -6320,7 +6326,7 @@ mod m1_tests {
             assert_eq!(ControlOp::from_op(op.as_str()), Some(op));
             assert_eq!(op.to_string(), op.as_str());
         }
-        assert_eq!(seen.len(), 58);
+        assert_eq!(seen.len(), 59);
         assert_eq!(
             ControlOp::DataHubRequestSnapshot.as_str(),
             OP_DATAHUB_REQUEST_SNAPSHOT
@@ -6407,6 +6413,7 @@ mod m1_tests {
                 ControlOp::CompanyData,
                 ControlOp::PortfolioWrite,
                 ControlOp::PortfolioBoard,
+                ControlOp::AiAsk,
                 ControlOp::McpRead,
                 ControlOp::McpManage
             ]
@@ -7380,6 +7387,7 @@ mod m1_tests {
                 "company.data",
                 "portfolio.write",
                 "portfolio.board",
+                "ai.ask",
                 "mcp.read",
                 "mcp.manage",
             ]

@@ -93,10 +93,10 @@ pub struct Flds;
 #[sentinel_cmd(code = "HOME", domain = "CoreNavigation", status = "Implemented")]
 pub struct Home;
 
-#[sentinel_cmd(code = "TV", domain = "CoreNavigation", status = "Planned")]
+#[sentinel_cmd(code = "TV", domain = "CoreNavigation", status = "Implemented")]
 pub struct Tv;
 
-#[sentinel_cmd(code = "IB", domain = "CoreNavigation", status = "Planned")]
+#[sentinel_cmd(code = "IB", domain = "CoreNavigation", status = "Implemented")]
 pub struct Ib;
 
 #[sentinel_cmd(code = "MT5", domain = "CoreNavigation", status = "Planned")]
@@ -446,7 +446,11 @@ pub struct Cenb;
 )]
 pub struct Cot;
 
-#[sentinel_cmd(code = "MAP", domain = "MarketSurveillanceMacro", status = "Planned")]
+#[sentinel_cmd(
+    code = "MAP",
+    domain = "MarketSurveillanceMacro",
+    status = "Implemented"
+)]
 pub struct Map;
 
 #[sentinel_cmd(
@@ -854,13 +858,25 @@ pub struct Brmfx;
 )]
 pub struct Sdrv;
 
-#[sentinel_cmd(code = "YASQ", domain = "DerivativesFxCryptoPerps", status = "Planned")]
+#[sentinel_cmd(
+    code = "YASQ",
+    domain = "DerivativesFxCryptoPerps",
+    status = "Implemented"
+)]
 pub struct Yasq;
 
-#[sentinel_cmd(code = "CDSW", domain = "DerivativesFxCryptoPerps", status = "Planned")]
+#[sentinel_cmd(
+    code = "CDSW",
+    domain = "DerivativesFxCryptoPerps",
+    status = "Implemented"
+)]
 pub struct Cdsw;
 
-#[sentinel_cmd(code = "SWPM", domain = "DerivativesFxCryptoPerps", status = "Planned")]
+#[sentinel_cmd(
+    code = "SWPM",
+    domain = "DerivativesFxCryptoPerps",
+    status = "Implemented"
+)]
 pub struct Swpm;
 
 #[sentinel_cmd(code = "N", domain = "NewsEventsPredictions", status = "Implemented")]
@@ -883,7 +899,11 @@ pub struct Trend;
 )]
 pub struct Ecal;
 
-#[sentinel_cmd(code = "TRAN", domain = "NewsEventsPredictions", status = "Planned")]
+#[sentinel_cmd(
+    code = "TRAN",
+    domain = "NewsEventsPredictions",
+    status = "Implemented"
+)]
 pub struct Tran;
 
 #[sentinel_cmd(code = "IPO", domain = "NewsEventsPredictions", status = "Implemented")]
@@ -910,7 +930,7 @@ pub struct Poly;
 )]
 pub struct Kalshi;
 
-#[sentinel_cmd(code = "GEO", domain = "NewsEventsPredictions", status = "Planned")]
+#[sentinel_cmd(code = "GEO", domain = "NewsEventsPredictions", status = "Implemented")]
 pub struct Geo;
 
 #[sentinel_cmd(code = "MNA", domain = "NewsEventsPredictions", status = "Implemented")]
@@ -932,16 +952,24 @@ pub struct Regs;
 #[sentinel_cmd(code = "SMF", domain = "NewsEventsPredictions", status = "Planned")]
 pub struct Smf;
 
-#[sentinel_cmd(code = "BI", domain = "NewsEventsPredictions", status = "Planned")]
+#[sentinel_cmd(code = "BI", domain = "NewsEventsPredictions", status = "Implemented")]
 pub struct Bi;
 
 #[sentinel_cmd(code = "BNEF", domain = "NewsEventsPredictions", status = "Planned")]
 pub struct Bnef;
 
-#[sentinel_cmd(code = "NSIG", domain = "NewsEventsPredictions", status = "Planned")]
+#[sentinel_cmd(
+    code = "NSIG",
+    domain = "NewsEventsPredictions",
+    status = "Implemented"
+)]
 pub struct Nsig;
 
-#[sentinel_cmd(code = "ALRT", domain = "NewsEventsPredictions", status = "Planned")]
+#[sentinel_cmd(
+    code = "ALRT",
+    domain = "NewsEventsPredictions",
+    status = "Implemented"
+)]
 pub struct Alrt;
 
 #[sentinel_cmd(code = "QNT", domain = "SQuantAiCockpit", status = "Implemented")]
@@ -950,7 +978,7 @@ pub struct Qnt;
 #[sentinel_cmd(code = "WIDGETS", domain = "SQuantAiCockpit", status = "Planned")]
 pub struct Widgets;
 
-#[sentinel_cmd(code = "NASK", domain = "SQuantAiCockpit", status = "Planned")]
+#[sentinel_cmd(code = "NASK", domain = "SQuantAiCockpit", status = "Implemented")]
 pub struct Nask;
 
 #[sentinel_cmd(code = "MATRIX", domain = "SQuantAiCockpit", status = "Planned")]
@@ -989,16 +1017,16 @@ pub struct Rmst;
 #[sentinel_cmd(code = "UDF", domain = "SQuantAiCockpit", status = "Implemented")]
 pub struct Udf;
 
-#[sentinel_cmd(code = "AIOD", domain = "SQuantAiCockpit", status = "Planned")]
+#[sentinel_cmd(code = "AIOD", domain = "SQuantAiCockpit", status = "Implemented")]
 pub struct Aiod;
 
-#[sentinel_cmd(code = "BRIEF", domain = "SQuantAiCockpit", status = "Planned")]
+#[sentinel_cmd(code = "BRIEF", domain = "SQuantAiCockpit", status = "Implemented")]
 pub struct Brief;
 
-#[sentinel_cmd(code = "WATCH", domain = "SQuantAiCockpit", status = "Planned")]
+#[sentinel_cmd(code = "WATCH", domain = "SQuantAiCockpit", status = "Implemented")]
 pub struct Watch;
 
-#[sentinel_cmd(code = "RPT", domain = "SQuantAiCockpit", status = "Planned")]
+#[sentinel_cmd(code = "RPT", domain = "SQuantAiCockpit", status = "Implemented")]
 pub struct Rpt;
 
 /// All registrations in canonical catalog order.
