@@ -98,6 +98,8 @@ export interface NewTabEnv {
   openHelp(): void;
   /** Demo only: initial launcher text (screens/03 shows "PETR4 B3 EQ"). */
   initialLauncher?: string;
+  /** First-run setup card (live host only; absent in demo and on the mock path). */
+  setup?: { readonly el: HTMLElement; refresh(): Promise<void>; destroy(): void };
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string): HTMLElementTagNameMap[K] {
@@ -352,7 +354,8 @@ export class NewTabPage {
     const snap = el("section", "nt-sec");
     snap.append(this.buildSnapshot());
     grid.append(sugg, left, snap);
-    wrap.append(top, hero.el, this.launcherBox, tryRow, grid);
+    wrap.append(top, hero.el, ...(env.setup !== undefined ? [env.setup.el] : []), this.launcherBox, tryRow, grid);
+    if (env.setup !== undefined) this.parts.push(env.setup);
 
     const foot = el("div", "nt-foot");
     foot.append(el("span", "eyebrow", "For you"));
