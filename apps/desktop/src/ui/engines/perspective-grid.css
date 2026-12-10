@@ -1,11 +1,14 @@
 /* Shared Perspective engine grid sheet (SPEC-0020 §4.15, A6.2). The engine imports this text with ?inline,
    builds one constructable sheet per page and appends it after the Datagrid's own sheets in each
    perspective-viewer-datagrid shadow root. Token variables only (static rules 1-8). Declarations are fixed by
-   A6.2; packs never adopt, insert or write styles into a viewer or plugin shadow root. */
+   A6.2 as restyled by UI v2 (grey head band, column rules, number font role); packs never adopt, insert or write styles into a viewer or plugin shadow root. */
 regular-table table thead th {
-  font-size: var(--fs-label); font-weight: 500; text-transform: uppercase;
-  letter-spacing: var(--track-eyebrow); color: var(--text-faint);
+  font-size: var(--fs-label); font-weight: 400; text-transform: none;
+  letter-spacing: 0; color: var(--text-muted); background-color: var(--surface-2);
 }
+regular-table table thead th + th { border-left: 1px solid var(--line); }
+regular-table table tbody td { font-family: var(--stack-num); }
+regular-table table tbody td + td { border-left: 1px solid var(--line-soft); }
 regular-table table tbody tr:hover :is(td, th) { background-color: var(--surface-2); }
 regular-table table tbody :is(td, th).psp-select-region {
   --psp--color: var(--accent-dim); --psp--background-color: var(--line-soft);

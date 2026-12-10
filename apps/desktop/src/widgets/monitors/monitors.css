@@ -377,3 +377,28 @@
 .mon-cryp__headline {
   font-family: var(--stack-prose);
 }
+
+/* ---- UI v2 (owner-approved proposal, 2026-12-10): monitor chrome. Toolbars and footers sit on the panel,
+   the footer reads as metadata, figures take the number font role. Tokens only. ---- */
+.mon-footer {
+  background: var(--surface);
+  color: var(--text-faint);
+  font-size: var(--fs-title);
+}
+
+.mon-toolbar,
+.mon-news__intel,
+.mon-news__feedhead,
+.mon-news__tabs,
+.mon-filter {
+  min-height: 28px;
+  padding-top: 0;
+  padding-bottom: 0;
+  border-bottom-color: var(--line);
+}
+
+.mon-imap__move,
+.mon-cryp__last,
+.mon-cenb__rate {
+  font-family: var(--stack-num);
+}

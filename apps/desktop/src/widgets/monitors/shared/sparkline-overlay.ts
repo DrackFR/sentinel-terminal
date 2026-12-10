@@ -210,6 +210,9 @@ export function createSparkOverlay(opts: SparkOverlayOptions): SparkOverlay {
   opts.host.addEventListener("pointerdown", onMove, { passive: true });
   const resize = typeof ResizeObserver === "function" ? new ResizeObserver(() => schedule()) : undefined;
   resize?.observe(opts.host);
+  // Theme, colour or font change: a redraw burst re-reads the tokens (and outlasts the grid's own restyle).
+  const THEME_EVENT = "sentinel:themechange";
+  document.addEventListener(THEME_EVENT, onMove);
 
   return {
     canvas,
@@ -238,6 +241,7 @@ export function createSparkOverlay(opts: SparkOverlayOptions): SparkOverlay {
       opts.host.removeEventListener("wheel", onMove);
       opts.host.removeEventListener("pointermove", onMove);
       opts.host.removeEventListener("pointerdown", onMove);
+      document.removeEventListener(THEME_EVENT, onMove);
       resize?.disconnect();
       canvas.remove();
     },
