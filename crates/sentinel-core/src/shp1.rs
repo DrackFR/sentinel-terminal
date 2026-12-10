@@ -36,6 +36,7 @@ use crate::datahub::DataHubTopic;
 use crate::error::CoreError;
 use crate::macro_catalog::MacroRegion;
 
+pub use crate::board_wire::*;
 pub use crate::derivs_wire::*;
 pub use crate::events_wire::*;
 
@@ -1257,11 +1258,13 @@ pub enum ControlOp {
     NewsSecurity,
     /// `market.events` (SPEC-0021 A7; Desktop only)
     MarketEvents,
+    /// `market.board` (PersonalBB parity batch K; Desktop only)
+    MarketBoard,
 }
 
 impl ControlOp {
     /// Every op, in §4.3.4 table order with the M1 ops after their family.
-    pub const ALL: [Self; 45] = [
+    pub const ALL: [Self; 46] = [
         Self::HealthPing,
         Self::DataHubSubscribe,
         Self::DataHubUnsubscribe,
@@ -1307,6 +1310,7 @@ impl ControlOp {
         Self::MarketPrediction,
         Self::NewsSecurity,
         Self::MarketEvents,
+        Self::MarketBoard,
     ];
 
     /// The op string (`"health.ping"`, ...).
@@ -1358,6 +1362,7 @@ impl ControlOp {
             Self::MarketPrediction => OP_MARKET_PREDICTION,
             Self::NewsSecurity => OP_NEWS_SECURITY,
             Self::MarketEvents => OP_MARKET_EVENTS,
+            Self::MarketBoard => OP_MARKET_BOARD,
         }
     }
 
@@ -1411,7 +1416,8 @@ impl ControlOp {
             | Self::SecuritySearch
             | Self::MarketPrediction
             | Self::NewsSecurity
-            | Self::MarketEvents => {
+            | Self::MarketEvents
+            | Self::MarketBoard => {
                 matches!(role, ClientRole::Desktop)
             }
             Self::DataHubSubscribe
@@ -6317,7 +6323,8 @@ mod m1_tests {
                 ControlOp::SecuritySearch,
                 ControlOp::MarketPrediction,
                 ControlOp::NewsSecurity,
-                ControlOp::MarketEvents
+                ControlOp::MarketEvents,
+                ControlOp::MarketBoard
             ]
         );
         for role in ClientRole::ALL {
@@ -7278,6 +7285,7 @@ mod m1_tests {
                 "market.prediction",
                 "news.security",
                 "market.events",
+                "market.board",
             ]
         );
     }

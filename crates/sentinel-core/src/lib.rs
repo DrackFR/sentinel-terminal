@@ -47,6 +47,7 @@
 //! ```
 
 pub mod bitemporal;
+pub mod board_wire;
 pub mod calendar;
 pub mod command_status;
 pub mod commands;
