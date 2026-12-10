@@ -25,8 +25,8 @@ use jiff::tz::TimeZone;
 use jiff::Timestamp;
 use sentinel_core::equity::{
     AnalystDto, DividendDto, DividendsDto, EarningsDto, EarningsPeriodDto, EarningsReportDto,
-    EstimateDto, HolderDto, HoldersDto, InsiderDto, NextEarningsDto, RatingActionDto, RecTrendDto,
-    ShortInterestDto,
+    EstimateDto, EventDto, HolderDto, HoldersDto, InsiderDto, ModelRowDto, NextEarningsDto,
+    RatingActionDto, RecTrendDto, ShortInterestDto, SplitDto,
 };
 use sonic_rs::{JsonContainerTrait, JsonValueTrait, Value};
 
@@ -401,6 +401,174 @@ impl YahooSummary {
         }
     }
 
+    /// `EM`: the earnings model, oldest first within each kind: the reported quarters
+    /// (`earningsHistory` EPS with the consensus recorded before each report, revenue and
+    /// earnings from `earnings.financialsChart` matched by calendar quarter), the estimated
+    /// quarters (`0q`, `+1q`), the reported fiscal years (revenue and earnings; the last
+    /// year's EPS is `earningsTrend` `0y.yearAgoEps`) and the estimated years (`0y`, `+1y`).
+    #[must_use]
+    pub fn earnings_model(&self) -> Vec<ModelRowDto> {
+        let earnings = self.earnings();
+        let estimates = self.estimates();
+        let chart = |freq: &str, label: &str| {
+            earnings
+                .periods
+                .iter()
+                .find(|p| p.freq == freq && p.label == label)
+        };
+        let mut rows = Vec::new();
+        for h in &earnings.history {
+            let Ok(end) = h.quarter_end.parse::<Date>() else {
+                continue;
+            };
+            let q = (end.month() - 1) / 3 + 1;
+            let fin = chart("quarterly", &format!("{q}Q{}", end.year()));
+            rows.push(ModelRowDto {
+                period: format!("Q{q} {}", end.year()),
+                kind: "quarter".to_owned(),
+                status: "reported".to_owned(),
+                end_date: Some(h.quarter_end.clone()),
+                eps_actual: h.eps_actual,
+                eps_estimate: h.eps_estimate,
+                surprise_pct: h.surprise_pct,
+                revenue_actual: fin.and_then(|f| f.revenue),
+                earnings_actual: fin.and_then(|f| f.earnings),
+                ..ModelRowDto::default()
+            });
+        }
+        let estimate_row = |e: &EstimateDto, kind: &str| {
+            let end = e.end_date.as_deref().and_then(|d| d.parse::<Date>().ok());
+            let period = match (kind, end) {
+                ("quarter", Some(end)) => format!("Q{} {}", (end.month() - 1) / 3 + 1, end.year()),
+                ("year", Some(end)) => format!("FY{}", end.year()),
+                _ => e.period.clone(),
+            };
+            ModelRowDto {
+                period,
+                kind: kind.to_owned(),
+                status: "estimate".to_owned(),
+                code: Some(e.period.clone()),
+                end_date: e.end_date.clone(),
+                eps_estimate: e.eps_avg,
+                eps_low: e.eps_low,
+                eps_high: e.eps_high,
+                revenue_estimate: e.rev_avg,
+                revenue_low: e.rev_low,
+                revenue_high: e.rev_high,
+                eps_growth: e.eps_growth.or(e.growth),
+                revenue_growth: e.rev_growth,
+                analysts: e.eps_analysts,
+                eps_30d_ago: e.eps_trend_30d,
+                ..ModelRowDto::default()
+            }
+        };
+        for code in ["0q", "+1q"] {
+            if let Some(e) = estimates.iter().find(|e| e.period == code) {
+                rows.push(estimate_row(e, "quarter"));
+            }
+        }
+        let this_year = estimates.iter().find(|e| e.period == "0y");
+        let last_fy = this_year
+            .and_then(|e| e.end_date.as_deref())
+            .and_then(|d| d.parse::<Date>().ok())
+            .map(|d| i32::from(d.year()) - 1);
+        let mut years: Vec<&EarningsPeriodDto> = earnings
+            .periods
+            .iter()
+            .filter(|p| p.freq == "yearly")
+            .collect();
+        years.sort_by(|a, b| a.label.cmp(&b.label));
+        for y in years {
+            let year: Option<i32> = y.label.parse().ok();
+            rows.push(ModelRowDto {
+                period: format!("FY{}", y.label),
+                kind: "year".to_owned(),
+                status: "reported".to_owned(),
+                eps_actual: this_year
+                    .filter(|_| year.is_some() && year == last_fy)
+                    .and_then(|e| e.eps_year_ago),
+                revenue_actual: y.revenue,
+                earnings_actual: y.earnings,
+                ..ModelRowDto::default()
+            });
+        }
+        for code in ["0y", "+1y"] {
+            if let Some(e) = estimates.iter().find(|e| e.period == code) {
+                rows.push(estimate_row(e, "year"));
+            }
+        }
+        rows
+    }
+
+    /// `EVT`: the upcoming earnings window, ex-dividend and payment dates
+    /// (`calendarEvents`), and the dividend and split history (newest first, at most
+    /// `limit` history rows).
+    #[must_use]
+    pub fn events(
+        &self,
+        dividends: &[DividendDto],
+        splits: &[SplitDto],
+        limit: usize,
+    ) -> Vec<EventDto> {
+        let mut out = Vec::new();
+        let earnings = self.earnings();
+        if let Some(next) = earnings.next.as_ref() {
+            if let Some(first) = next.dates.first() {
+                out.push(EventDto {
+                    date: first.clone(),
+                    end_date: next.dates.get(1).cloned(),
+                    kind: "earnings".to_owned(),
+                    title: if next.estimated {
+                        "Earnings report (estimated date)".to_owned()
+                    } else {
+                        "Earnings report".to_owned()
+                    },
+                    value: next.eps_avg,
+                    estimated: next.estimated,
+                });
+            }
+        }
+        let cal = |k: &str| self.field("calendarEvents", k);
+        if let Some(d) = date(cal("exDividendDate")) {
+            out.push(EventDto {
+                date: d,
+                kind: "ex_dividend".to_owned(),
+                title: "Ex-dividend date".to_owned(),
+                value: num(self.field("summaryDetail", "lastDividendValue")),
+                ..EventDto::default()
+            });
+        }
+        if let Some(d) = date(cal("dividendDate")) {
+            out.push(EventDto {
+                date: d,
+                kind: "dividend_pay".to_owned(),
+                title: "Dividend payment date".to_owned(),
+                ..EventDto::default()
+            });
+        }
+        let mut history: Vec<EventDto> = dividends
+            .iter()
+            .map(|d| EventDto {
+                date: d.ex_date.clone(),
+                kind: "dividend".to_owned(),
+                title: "Dividend (ex-date)".to_owned(),
+                value: Some(d.amount),
+                ..EventDto::default()
+            })
+            .chain(splits.iter().map(|s| EventDto {
+                date: s.date.clone(),
+                kind: "split".to_owned(),
+                title: format!("Split {}:{}", fmt_ratio(s.numerator), fmt_ratio(s.denominator)),
+                value: Some(s.numerator / s.denominator),
+                ..EventDto::default()
+            }))
+            .collect();
+        history.sort_by(|a, b| b.date.cmp(&a.date));
+        history.truncate(limit);
+        out.extend(history);
+        out
+    }
+
     /// `SI`: `defaultKeyStatistics` short interest.
     #[must_use]
     pub fn short_interest(&self) -> ShortInterestDto {
@@ -417,6 +585,63 @@ impl YahooSummary {
             shares_out: num(ks("sharesOutstanding")),
         }
     }
+}
+
+fn fmt_ratio(x: f64) -> String {
+    if (x - x.round()).abs() < 1e-9 {
+        format!("{x:.0}")
+    } else {
+        format!("{x}")
+    }
+}
+
+/// The share splits of a chart body with `events=div,splits`, oldest first (exchange-local
+/// dates).
+///
+/// # Errors
+/// [`ProviderError::Parse`] for a body without a chart result.
+pub fn parse_split_events(body: &[u8]) -> Result<Vec<SplitDto>, ProviderError> {
+    let v: Value = sonic_rs::from_slice(body)
+        .map_err(|_| ProviderError::parse(PROVIDER, "chart body is not JSON"))?;
+    let result = v
+        .get("chart")
+        .and_then(|c| c.get("result"))
+        .and_then(|r| r.as_array())
+        .and_then(|a| a.iter().next().cloned())
+        .ok_or_else(|| ProviderError::parse(PROVIDER, "chart result missing"))?;
+    let off = result
+        .get("meta")
+        .and_then(|m| m.get("gmtoffset"))
+        .and_then(|g| g.as_i64())
+        .unwrap_or(0);
+    let mut out: BTreeMap<Date, SplitDto> = BTreeMap::new();
+    if let Some(obj) = result
+        .get("events")
+        .and_then(|e| e.get("splits"))
+        .and_then(|s| s.as_object())
+    {
+        for (_, s) in obj.iter() {
+            let (Some(n), Some(d), Some(at)) = (
+                num(s.get("numerator")),
+                num(s.get("denominator")),
+                s.get("date").and_then(|d| d.as_i64()),
+            ) else {
+                continue;
+            };
+            if n > 0.0 && d > 0.0 {
+                let day = local_date(at, off)?;
+                out.insert(
+                    day,
+                    SplitDto {
+                        date: day.to_string(),
+                        numerator: n,
+                        denominator: d,
+                    },
+                );
+            }
+        }
+    }
+    Ok(out.into_values().collect())
 }
 
 /// Cash dividends of a chart body with `events=div,splits`, as traded: Yahoo's amounts are

@@ -18,13 +18,15 @@ pub const OP_EQUITY_SUMMARY: &str = "equity.summary";
 pub const OP_EQUITY_SCREEN: &str = "equity.screen";
 
 /// Sections of `equity.summary`.
-pub const EQUITY_SECTIONS: [&str; 6] = [
+pub const EQUITY_SECTIONS: [&str; 8] = [
     SECTION_ANALYST,
     SECTION_ESTIMATES,
     SECTION_EARNINGS,
     SECTION_DIVIDENDS,
     SECTION_HOLDERS,
     SECTION_SHORT,
+    SECTION_MODEL,
+    SECTION_EVENTS,
 ];
 /// Analyst recommendations and price targets (`ANR`).
 pub const SECTION_ANALYST: &str = "analyst";
@@ -38,6 +40,10 @@ pub const SECTION_DIVIDENDS: &str = "dividends";
 pub const SECTION_HOLDERS: &str = "holders";
 /// Short interest (`SI`).
 pub const SECTION_SHORT: &str = "short";
+/// Earnings model: reported and estimated EPS / revenue by quarter and year (`EM`).
+pub const SECTION_MODEL: &str = "model";
+/// Corporate events: earnings dates, dividend dates, splits (`EVT`).
+pub const SECTION_EVENTS: &str = "events";
 /// A section the source does not cover for this market (e.g. short interest on B3).
 pub const NOT_COVERED: &str = "NOT_COVERED";
 
@@ -337,6 +343,65 @@ pub struct ShortInterestDto {
     pub shares_out: Option<f64>,
 }
 
+/// One column of the earnings model (`EM`): a reported or estimated quarter or year.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelRowDto {
+    /// `Q3 2024` (calendar quarter of the period end) or `FY2024`.
+    pub period: String,
+    /// `quarter` | `year`.
+    pub kind: String,
+    /// `reported` | `estimate`.
+    pub status: String,
+    /// The source's period code for an estimate (`0q`, `+1q`, `0y`, `+1y`).
+    pub code: Option<String>,
+    pub end_date: Option<String>,
+    pub eps_actual: Option<f64>,
+    /// For a reported quarter: the consensus the source recorded before the report.
+    pub eps_estimate: Option<f64>,
+    pub eps_low: Option<f64>,
+    pub eps_high: Option<f64>,
+    /// Fraction (`0.05` = 5 %).
+    pub surprise_pct: Option<f64>,
+    pub revenue_actual: Option<f64>,
+    pub earnings_actual: Option<f64>,
+    pub revenue_estimate: Option<f64>,
+    pub revenue_low: Option<f64>,
+    pub revenue_high: Option<f64>,
+    /// Estimated growth versus a year earlier, fractions.
+    pub eps_growth: Option<f64>,
+    pub revenue_growth: Option<f64>,
+    pub analysts: Option<u32>,
+    /// EPS consensus 30 days ago (revision = current vs this).
+    pub eps_30d_ago: Option<f64>,
+}
+
+/// One corporate event (`EVT`).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EventDto {
+    /// `YYYY-MM-DD` (exchange-local for dividends and splits).
+    pub date: String,
+    /// The end of a date range (an earnings window), else `None`.
+    pub end_date: Option<String>,
+    /// `earnings` | `ex_dividend` | `dividend_pay` | `dividend` | `split`.
+    pub kind: String,
+    pub title: String,
+    /// Dividend amount per share (as traded) or split ratio (new / old shares).
+    pub value: Option<f64>,
+    /// The source marks the date as an estimate.
+    pub estimated: bool,
+}
+
+/// One share split (`EVT`, `DVD`): `ratio` = new shares per old share.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SplitDto {
+    pub date: String,
+    pub numerator: f64,
+    pub denominator: f64,
+}
+
 /// `equity.summary` response: the requested section only (the others are `None`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -358,6 +423,10 @@ pub struct EquitySummaryResp {
     pub dividends: Option<DividendsDto>,
     pub holders: Option<HoldersDto>,
     pub short: Option<ShortInterestDto>,
+    #[serde(default)]
+    pub model: Option<Vec<ModelRowDto>>,
+    #[serde(default)]
+    pub events: Option<Vec<EventDto>>,
 }
 
 fn finite(values: &[Option<f64>]) -> bool {
@@ -447,6 +516,30 @@ impl EquitySummaryResp {
                 .all(|r| finite(&[r.pct_held, r.position, r.value, r.pct_change]));
             ok &= h.insiders.iter().all(|r| finite(&[r.position]));
         }
+        if let Some(m) = &self.model {
+            ok &= !too_many(m.len());
+            ok &= m.iter().all(|r| {
+                finite(&[
+                    r.eps_actual,
+                    r.eps_estimate,
+                    r.eps_low,
+                    r.eps_high,
+                    r.surprise_pct,
+                    r.revenue_actual,
+                    r.earnings_actual,
+                    r.revenue_estimate,
+                    r.revenue_low,
+                    r.revenue_high,
+                    r.eps_growth,
+                    r.revenue_growth,
+                    r.eps_30d_ago,
+                ])
+            });
+        }
+        if let Some(e) = &self.events {
+            ok &= !too_many(e.len());
+            ok &= e.iter().all(|r| finite(&[r.value]));
+        }
         if let Some(s) = &self.short {
             ok &= finite(&[
                 s.shares_short,
@@ -493,6 +586,12 @@ pub struct EquityScreenReq {
     pub limit: u32,
     /// Knowledge cutoff, RFC 3339.
     pub as_of: String,
+    /// Also answer the sector / industry groups of the whole universe (`GICS`).
+    #[serde(default)]
+    pub groups: bool,
+    /// A listing ticker whose sector and industry the answer names (`GICS`).
+    #[serde(default)]
+    pub focus: Option<String>,
 }
 
 impl EquityScreenReq {
@@ -533,6 +632,9 @@ impl EquityScreenReq {
         if !finite(&bounds) {
             return Err(wire_error("shp1 screen: non-finite bound"));
         }
+        if self.focus.as_deref().is_some_and(|t| !is_ticker(t)) {
+            return Err(wire_error("shp1 screen: bad focus ticker"));
+        }
         parse_as_of(&self.as_of, "shp1 screen: as_of must be RFC 3339")
     }
 }
@@ -564,6 +666,29 @@ pub struct ScreenRowDto {
     pub perf_ytd_pct: Option<f64>,
 }
 
+/// Most sector / industry groups of an `equity.screen` answer.
+pub const MAX_SCREEN_GROUPS: usize = 400;
+
+/// One sector or industry of the screener's own taxonomy (`GICS`; not the licensed GICS).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SectorGroupDto {
+    pub sector: String,
+    /// `None` for the sector's own row.
+    pub industry: Option<String>,
+    pub members: u32,
+    /// Sum of the members' market caps, US dollars.
+    pub mcap_usd: Option<f64>,
+    /// Market-cap-weighted day change, percent.
+    pub chg_pct: Option<f64>,
+    /// Market-cap-weighted year-to-date performance, percent.
+    pub perf_ytd_pct: Option<f64>,
+    /// Median trailing P/E of the members with one.
+    pub pe_median: Option<f64>,
+    /// The largest members' tickers (at most 5).
+    pub leaders: Vec<String>,
+}
+
 /// `equity.screen` response.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -576,6 +701,14 @@ pub struct EquityScreenResp {
     /// Sectors of the market's universe (the filter's choices).
     pub sectors: Vec<String>,
     pub rows: Vec<ScreenRowDto>,
+    /// Sector rows then their industries (only when the request asked for `groups`).
+    #[serde(default)]
+    pub groups: Vec<SectorGroupDto>,
+    /// The focus listing's `(sector, industry)`, when found.
+    #[serde(default)]
+    pub focus_sector: Option<String>,
+    #[serde(default)]
+    pub focus_industry: Option<String>,
 }
 
 impl EquityScreenResp {
@@ -584,7 +717,10 @@ impl EquityScreenResp {
     /// # Errors
     /// [`CoreError::InvalidPayload`].
     pub fn validate(&self) -> Result<(), CoreError> {
-        if self.rows.len() > MAX_SCREEN_ROWS || self.sectors.len() > 64 {
+        if self.rows.len() > MAX_SCREEN_ROWS
+            || self.sectors.len() > 64
+            || self.groups.len() > MAX_SCREEN_GROUPS
+        {
             return Err(wire_error("shp1 screen: too many rows"));
         }
         let ok = self.rows.iter().all(|r| {
@@ -597,7 +733,10 @@ impl EquityScreenResp {
                 r.div_yield_pct,
                 r.perf_ytd_pct,
             ])
-        });
+        }) && self
+            .groups
+            .iter()
+            .all(|g| finite(&[g.mcap_usd, g.chg_pct, g.perf_ytd_pct, g.pe_median]));
         if ok {
             Ok(())
         } else {
@@ -659,6 +798,8 @@ mod tests {
             descending: true,
             limit: 100,
             as_of: "2026-12-09T12:00:00Z".into(),
+            groups: false,
+            focus: None,
         };
         assert!(ok.validate().is_ok());
         assert!(EquityScreenReq {
