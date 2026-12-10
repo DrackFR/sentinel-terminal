@@ -894,6 +894,12 @@ pub async fn fetch_dataset_arrow(
             .await
             .map(Response::new);
     }
+    // Parity batch Q: quant datasets over stored bars (REGM, RMAP, RRG, PAIR, TSCR, HYPO, OBT, BENCH, FCTR).
+    if crate::commands::quant_q::is_quant_q_dataset(&args.dataset) {
+        return crate::commands::quant_q::quant_q_dataset_bytes(state.storage(), &args)
+            .await
+            .map(Response::new);
+    }
     // Parity batch L: fund and FII boards come from the host's `market.funds`.
     if crate::commands::funds::is_funds_dataset(&args.dataset) {
         return crate::commands::funds::funds_dataset_bytes(&state.host, &args)
@@ -1789,7 +1795,7 @@ mod tests {
     #[test]
     fn macro_catalog_is_closed_and_focus_ids_cover_new_year() {
         let catalog = macro_catalog();
-        assert_eq!(catalog.series.len(), 18);
+        assert_eq!(catalog.series.len(), 42);
         assert_eq!(catalog.focus_indicators.len(), 5);
         let ipca = catalog
             .series
@@ -1807,7 +1813,7 @@ mod tests {
         }
         assert_eq!(
             monitor_series(MacroRegion::Br, false, at).unwrap().len(),
-            10
+            30
         );
     }
 

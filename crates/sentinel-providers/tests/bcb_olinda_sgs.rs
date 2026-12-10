@@ -70,11 +70,11 @@ fn refresh_start_vector() {
 }
 
 #[test]
-fn sgs_catalog_has_exactly_the_35_codes() {
-    let expected: [u32; 35] = [
+fn sgs_catalog_has_exactly_the_40_codes() {
+    let expected: [u32; 40] = [
         432, 11, 1178, 4389, 433, 13522, 189, 1, 21619, 13621, 24363, 24364, 4380, 7326, 11428,
         4449, 10844, 4466, 188, 190, 7478, 4189, 256, 20714, 20539, 21082, 24369, 22707, 22701,
-        23079, 22885, 4513, 13762, 5793, 5727,
+        23079, 22885, 4513, 13762, 5793, 5727, 28503, 1455, 28553, 28763, 22109,
     ];
     let codes: Vec<u32> = SGS_CATALOG.iter().map(|e| e.code).collect();
     assert_eq!(codes, expected);

@@ -19,6 +19,7 @@ pub mod market;
 pub mod monitors;
 pub mod personalbb;
 pub mod quant;
+pub mod quant_q;
 pub mod rates;
 pub mod storage;
 pub mod utility;

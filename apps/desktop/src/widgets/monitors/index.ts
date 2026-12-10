@@ -14,8 +14,9 @@ import { mountNews } from "./news/index";
 import { mountWei } from "./wei/index";
 
 export const WIDGET_REGISTRATIONS: readonly WidgetRegistration[] = [
-  // WEIF opens in Futures mode. Index levels are delayed or end-of-day, so the badge is `*`, never STALE.
-  { codes: ["WEI", "WEIF"], title: "World equity indices", supportedAssetClasses: [], freshnessMode: "eod", mount: mountWei },
+  // Index levels are delayed or end-of-day, so the badge is `*`, never STALE. WEIF (the futures board) is in the
+  // batch U pack (widgets/boardu) since PersonalBB parity batch U.
+  { codes: ["WEI"], title: "World equity indices", supportedAssetClasses: [], freshnessMode: "eod", mount: mountWei },
   // Batch A: delayed (personal use) or end-of-day values, so the badge is `*` as for WEI.
   { codes: ["GLCO", "CO"], title: "Global commodities", supportedAssetClasses: [], freshnessMode: "eod", mount: mountGlco },
   { codes: ["MOST", "MOV"], title: "Market movers", supportedAssetClasses: [], freshnessMode: "eod", mount: mountMost },
