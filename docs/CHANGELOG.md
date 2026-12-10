@@ -1,0 +1,126 @@
+# Sentinel change log
+
+Merged pull requests, newest first. One line per change: `- <date> #<PR> <title>`.
+The `CHANGE` function reads this file (embedded in the host at build time); add a line with every merged PR.
+
+- 2026-12-10 #141 feat: markets batch D — QM, GIP, HP, BETA, GC, WIRP, FOCUS
+- 2026-12-09 #142 feat: derivatives / FX batch E — OMON, OVD, OVME, FX, HYPE, DOM, TAS, ALLQ
+- 2026-12-09 #140 feat: equities batch C — ANR, EE, EEG, ERN, DVD, HDS, SI and EQS
+- 2026-12-09 #139 feat: monitors batch B — CRYP, TOP/N and CENB on host-served data
+- 2026-12-09 #138 feat(monitors): GLCO, MOST, IMAP and GRID on host-served data (batch A)
+- 2026-12-09 #137 feat(monitors): WEI world equity indices with host-served data
+- 2026-12-09 #136 fix: review follow-ups from #134 and #135
+- 2026-12-09 #135 feat(keys): validate SEC contact on save + import keys from PersonalBB
+- 2026-12-09 #134 feat: personal-use source class and Yahoo Finance connector
+- 2026-12-09 #131 feat(macro): US FRED/ALFRED series and calendar sync (Slice 3 PR4)
+- 2026-12-09 #133 fix(desktop): morning-test UI polish
+- 2026-12-09 #132 feat(desktop): detached Launchpad windows (SPEC-0020 A8)
+- 2026-12-09 #129 feat(macro-ui): ECO (MECO) and ECAL screens; EOD panels never show STALE
+- 2026-12-09 #130 test(host): add cmd_fa integration test so FA counts as Implemented
+- 2026-12-09 #127 feat(macro): keyless Brazilian macro backend end to end (slice 3 PR2)
+- 2026-12-09 #128 feat(des): promote DES to Implemented after live Brazil verification
+- 2026-12-09 #126 feat(fundamentals): CVM backend for B3 listings in the host (slice 2 PR4b)
+- 2026-12-09 #125 feat(fundamentals): FA widget and live DES regions from filings
+- 2026-12-09 #124 feat(macro): core catalog, lean econ calendar, macro sync op and PIT storage readers
+- 2026-12-09 #123 feat(fundamentals): EDGAR backend, desktop commands and SEC contact in KEYS
+- 2026-12-09 #122 feat(cvm): FCA cadastral parsers and B3 ticker → CNPJ link (slice 2 PR4a)
+- 2026-12-09 #121 feat(fundamentals): core line maps, periods and PIT storage datasets (slice 2, PR1)
+- 2026-12-09 #120 v0.1 polish: live QM, DES status, KEYS chrome and labels, plain host messages, one-step run script
+- 2026-12-09 #119 feat(v01): live daily bars end to end; promote G, DES and KEYS
+- 2026-12-09 #117 feat(host): SPEC-0026 M1.1 + M1-R — sentinel-host, real OHLCV on demand (brapi + Tiingo, Rosetta identity)
+- 2026-12-09 #118 feat(desktop): SPEC-0006 A4.1/A4.2 host bridge, KEYS panel and chart sync trigger
+- 2026-12-09 #98 feat(rosetta): implement SPEC-0025 entity resolution Rosetta Stone
+- 2026-12-09 #106 feat(storage): SPEC-0027 storage & vault hardening (profiles, path guard, vault v2, housekeeping)
+- 2026-12-09 #92 feat(widgets): SPEC-0008 core widgets (DES, G/GIP/GIP5, QM)
+- 2026-12-09 #115 fix(dashboard): keep progress.html inside its 250 KiB budget
+- 2026-12-09 #114 chore(pages): publish the dashboard from the self-hosted runner
+- 2026-12-09 #112 docs(ledger): record the 2026-12-09 decisions
+- 2026-12-09 #103 docs(specs): SQuant errata for issue #102 (SPEC-0009 A2.1, 0015 A1.1, 0016 A1.1, 0018 A1.1, ADR-0002 e1)
+- 2026-12-09 #108 feat(desktop): TradingView chart credit in the status bar (SPEC-0020 A7)
+- 2026-12-09 #109 docs(specs): SPEC-0020 A7, TradingView chart credit in the status bar
+- 2026-12-09 #107 docs(specs): spec-0006 a7 and spec-0007 a7, owner decisions on the §8 questions
+- 2026-12-09 #105 docs(specs): spec-0006 and spec-0007 open questions sections
+- 2026-12-09 #96 feat(storage): SPEC-0003 A3.1 host storage seams (ParquetWriter, OHLCV provenance, W1 gate)
+- 2026-12-09 #66 docs(specs): SQuant amendments — embedded Jupyter, SQQ language, reference screens (SPEC-0009 A2, 0015 A1, 0016 A1, 0018 A1, ADR-0002)
+- 2026-12-09 #101 fix(desktop): spec-0020 m2.1 perspective engine follow-ups (a6)
+- 2026-12-09 #97 feat(core): complete the SHP1 wire codec (SPEC-0026 A2 M1.0)
+- 2026-12-09 #99 docs(specs): SPEC-0020 A6, M2 engine follow-ups and Milestone M2.1 (#89)
+- 2026-12-09 #100 chore(ci): on-demand CI on the owner's self-hosted WSL runner
+- 2026-12-09 #93 fix(providers): brapi daily bar stamp, SPEC-0006 A4 F-BR (X-06-A3-1)
+- 2026-12-09 #94 docs(specs): issue #90 errata, quota reset and mid-restore crash
+- 2026-12-09 #95 docs(spec-0025): Amendment A1, pre-flight corrections
+- 2026-12-09 #91 docs(governance): apply ADR-0001 to AGENTS.md map, add sentinel-host AGENTS.md
+- 2026-12-09 #65 feat(macro_us): SPEC-0034 US federal statistics providers
+- 2026-12-09 #87 chore(ci): add SQuant Python job (uv 0.13.13, pytest, licence gate, advisory scan) to ci-ok
+- 2026-12-09 #80 fix(stream): recorder refuses kalshi venue (#45)
+- 2026-12-09 #68 docs(specs): wave 5 real-data unblock (ADR-0001, SPEC-0026 A2, SPEC-0003 A3, SPEC-0006 A4, SPEC-0027 A2/A3, R9)
+- 2026-12-09 #73 feat(desktop): SPEC-0020 M2 window chrome and shared Perspective engine
+- 2026-12-09 #79 docs(specs): spec-0007 amendment, recorder refuses kalshi (#45)
+- 2026-12-09 #58 feat(providers): SPEC-0033 international & SDMX macro providers (WB, DBnomics, Eurostat, OECD, BIS)
+- 2026-12-09 #84 fix(desktop): re-measure shell-perf timings once before failing (#77)
+- 2026-12-09 #63 feat(news): SPEC-0032 N1 news providers offline MVP
+- 2026-12-09 #85 docs(specs): SPEC-0020 A4.1 style-src hashes, open items and shell-perf retry once
+- 2026-12-09 #81 chore(ci): always-running ci-ok gate for branch protection on main
+- 2026-12-09 #76 feat(datahub): SPEC-0006 A6.1 base-request pump
+- 2026-12-09 #78 docs: record owner decisions of 2026-12-09 (A4 CSP approved, Q-sets, AI classes)
+- 2026-12-09 #72 feat(desktop): add SPEC-0011 A2-a desktop contract types
+- 2026-12-09 #75 feat(core): SPEC-0026 A1.1 shp1 pre-wire slice (request_snapshot DTO, roles, gate)
+- 2026-12-09 #74 docs(specs): SPEC-0026 A1.1 pre-wire slice and SPEC-0006 A6.1 base-request pump
+- 2026-12-09 #71 feat(stream): SPEC-0007 A5 snapshot-now request handle (#32)
+- 2026-12-09 #70 feat(datahub): SPEC-0006 A6 base-wanted signal for late book subscribers (#32)
+- 2026-12-09 #69 docs(specs): sign off PA-1 base-wanted signal (SPEC-0006 A6, SPEC-0007 A5, SPEC-0026 A1)
+- 2026-12-09 #64 docs(specs): unblock Wave 4 screens (Perspective rename, CSP proposal, M2 order, SPEC-0011 A2, ledger)
+- 2026-12-08 #67 chore(desktop): add JetBrains Mono variable font package for code surfaces
+- 2026-12-08 #61 perf(http): bring redact_text under the SPEC-0028 4 KiB budget
+- 2026-12-08 #62 chore(desktop): add @codemirror/lang-python for SQuant Studio editor
+- 2026-12-08 #60 feat(http): SPEC-0025 CS-2 additive POST surface
+- 2026-12-08 #59 chore(providers): add quick-xml for SPEC-0032 PF-4
+- 2026-12-08 #57 chore(desktop): declare wave 4 widget npm dependencies
+- 2026-12-08 #56 docs(ledger): record 2026-12-09 benchmark run
+- 2026-12-08 #55 docs(specs): SPEC-0036 A1 Kalshi on-demand only; SPEC-0028 §4.4.4 weekend-substitution errata
+- 2026-12-08 #53 chore(providers): architect pre-flight for SPEC-0033/0034/0036
+- 2026-12-08 #51 feat(providers,core): SPEC-0028 M2 — calendars, BCB/IBGE quirks, vintage segments, golden corpus
+- 2026-12-08 #43 docs(design): UI 2.0 PORT tab prototypes 27–31 (SPEC-0024 PT-1..PT-5)
+- 2026-12-08 #50 fix(stream): SPEC-0007 review follow-ups and re-snapshot on rejected deltas (#29, #32)
+- 2026-12-08 #49 fix(desktop): SPEC-0020 shell follow-ups and visual fidelity (#30)
+- 2026-12-08 #48 fix(datahub): release orphaned WebView sinks, contain sink panics, reset drop counts (#27)
+- 2026-12-08 #47 docs(specs): errata for #27/#29/#30 and proposed #32 base-wanted amendment (PA-1)
+- 2026-12-08 #46 docs(specs): SPEC-0028 resolve Q4 (M2 gate)
+- 2026-12-08 #44 feat(providers): SPEC-0028 M1 — HTTP resilience, policy manifest, opt-in gate
+- 2026-12-08 #42 docs(specs): SPEC-0028 resolve Q2, Q6, Q7 (M1 gates)
+- 2026-12-08 #41 docs(ledger): record PRs #28, #33-#40, F-D3 and new decisions
+- 2026-12-08 #39 fix(storage): gate raw_ohlcv bars on known_at (F-D3)
+- 2026-12-08 #40 chore(deps): bump serde 1.0.229 -> 1.0.230 (1.0.229 yanked)
+- 2026-12-08 #38 fix(sec-edgar): gate filing visibility on dissemination
+- 2026-12-08 #37 docs(specs): SPEC-0024 Amendment A1 — PORT function tabs and milestones M1–M3
+- 2026-12-08 #36 docs(specs): D3 knowable instant of OHLCV bars (SPEC-0006 A3, SPEC-0003 A2)
+- 2026-12-08 #35 docs(spec-0010): A2 decides R7 — one EDGAR known_at rule for after-hours filings
+- 2026-12-08 #28 fix(datahub): resolve SPEC-0006 subscriber and ring follow-ups
+- 2026-12-08 #34 chore: link prebuilt DuckDB in dev/CI, cargo fmt, CI fmt gate
+- 2026-12-08 #33 docs(specs): SPEC-0028 Amendment A4 — joint carve-out for macro_intl, macro_us and prediction
+- 2026-12-08 #31 docs(ledger): record Wave 3 merges (SPEC-0006/0007/0020) and approved SPEC-0033..0036
+- 2026-12-08 #19 SPEC-0020 M1: Terminal UI 2.0 design system, tabs, launchpad, panel chrome
+- 2026-12-08 #18 SPEC-0007: realtime streaming providers (Polymarket, Kalshi, perps, Finnhub) + recorder
+- 2026-12-08 #11 SPEC-0006: DataHub broker and Arrow IPC (Tauri host)
+- 2026-12-08 #26 docs(specs): SPEC-0033..0036 clean-room drafts (global macro, US federal stats, scores/breadth, GEX/PRED)
+- 2026-12-07 #25 docs(ledger): record today's merges and decisions
+- 2026-12-07 #16 docs(specs): draft SPEC-0029 for point-in-time fundamentals and universe
+- 2026-12-07 #21 fix(providers): address SPEC-0010 A1 follow-ups (F1-F5)
+- 2026-12-07 #24 docs(specs): SPEC-0027 A1 and SPEC-0028 A3 boundary carve-outs for SPEC-0029/0030/0031
+- 2026-12-07 #23 docs(design): UI 2.0 prototypes 23–26 (RMS note, journal, hub; PORT holdings)
+- 2026-12-07 #22 docs(specs): SPEC-0028 A2 — forward-filled SGS 432/4389 are preliminary (X-30-04)
+- 2026-12-07 #15 docs(specs): draft SPEC-0032 for news providers
+- 2026-12-07 #14 docs(specs): draft SPEC-0030 for Brazilian fixed income
+- 2026-12-07 #13 docs(specs): draft SPEC-0031 for official economic calendars
+- 2026-12-07 #20 docs(specs): SPEC-0028 A1 — carve out SPEC-0032 news paths (PF-2)
+- 2026-12-07 #4 feat(providers): SPEC-0010 global market & official filings providers (EODHD, Tiingo, SEC EDGAR, CVM)
+- 2026-12-07 #8 fix(providers): brapi rawRate dividends, B3 year-end session, COTAHIST download opt-in (PersonalBB audit P-01/P-03/P-04)
+- 2026-12-07 #17 docs(specs): PersonalBB port amendments + new SPEC-0027/0028
+- 2026-12-07 #12 docs(rules,specs): D3 known_at time-of-day rule + SPEC-0010 A1
+- 2026-12-07 #5 SPEC-0011: Workspace expansion (BQuant→SQuant, LLM/Extract/MCP skeletons, S1 rows) & Wave 3 core contracts
+- 2026-12-07 #10 docs(design): 02-launchpad-ultrawide with 12 panels, ALRT as popover (SPEC-0020 P1b)
+- 2026-12-07 #9 fix(tools): docs/ spec merges mean spec approved, not implemented
+- 2026-12-07 #6 docs(specs): draft SPEC-0025 (entity resolution / rosetta stone, R1) and SPEC-0026 (composition host, R2)
+- 2026-12-07 #7 fix(tools): dashboard detects PR merges and SQuant domain label
+- 2026-12-07 #3 SPEC-0019: Progress Dashboard 2.0 (GitHub Pages telemetry console)
+- 2026-12-07 #1 docs(specs): add atomic implementation specs for core subsystems

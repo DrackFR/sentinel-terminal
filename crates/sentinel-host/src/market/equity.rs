@@ -26,8 +26,9 @@ use std::time::Duration;
 use jiff::{SignedDuration, Timestamp};
 use sentinel_core::equity::{
     DividendDto, EquityScreenReq, EquityScreenResp, EquitySummaryReq, EquitySummaryResp,
-    ScreenRowDto, MAX_SUMMARY_ROWS, NOT_COVERED, SECTION_ANALYST, SECTION_DIVIDENDS,
-    SECTION_EARNINGS, SECTION_ESTIMATES, SECTION_HOLDERS, SECTION_SHORT,
+    ScreenRowDto, SectorGroupDto, SplitDto, MAX_SCREEN_GROUPS, MAX_SUMMARY_ROWS, NOT_COVERED,
+    SECTION_ANALYST, SECTION_DIVIDENDS, SECTION_EARNINGS, SECTION_ESTIMATES, SECTION_EVENTS,
+    SECTION_HOLDERS, SECTION_MODEL, SECTION_SHORT,
 };
 use sentinel_core::shp1::{
     IndexRowState, MonitorSourceDto, INVALID_ARGUMENT, NO_SOURCE, OPT_IN_REQUIRED,
@@ -59,6 +60,8 @@ const RETRY_EVERY: SignedDuration = SignedDuration::from_secs(120);
 const COLD_WAIT: Duration = Duration::from_secs(8);
 /// Listings kept in memory (the least recently refreshed are dropped beyond).
 const MAX_KEYS: usize = 96;
+/// Dividend and split history rows of an `EVT` answer.
+const MAX_EVENT_HISTORY: usize = 120;
 /// Extra screener columns beyond the quote columns.
 const PE: &str = "price_earnings_ttm";
 const DIV_YIELD: &str = "dividends_yield_current";
@@ -67,7 +70,7 @@ const DIV_YIELD: &str = "dividends_yield_current";
 #[derive(Debug)]
 enum Payload {
     Summary(YahooSummary),
-    Dividends(Vec<DividendDto>),
+    Dividends(Vec<DividendDto>, Vec<SplitDto>),
     Screen(Vec<ScreenRowDto>),
 }
 
@@ -179,6 +182,7 @@ impl EquityService {
         let as_of = req
             .validate()
             .map_err(|_| (INVALID_ARGUMENT, "bad ticker, exchange, section or as_of"))?;
+        let started = self.clock.now();
         let suffix =
             exchange_suffix(&req.exchange).ok_or((INVALID_ARGUMENT, "unsupported exchange"))?;
         let symbol = to_yahoo_symbol(&req.ticker, Some(&req.exchange))
@@ -199,6 +203,8 @@ impl EquityService {
             dividends: None,
             holders: None,
             short: None,
+            model: None,
+            events: None,
         };
         if self.yahoo.is_none() {
             resp.source.reason = Some(NO_SOURCE.to_owned());
@@ -211,7 +217,7 @@ impl EquityService {
         }
         let summary_key = Key::Summary(symbol.clone());
         let div_key = Key::Dividends(symbol);
-        if req.section == SECTION_DIVIDENDS {
+        if req.section == SECTION_DIVIDENDS || req.section == SECTION_EVENTS {
             tokio::join!(self.ensure(&summary_key), self.ensure(&div_key));
         } else {
             self.ensure(&summary_key).await;
@@ -236,18 +242,31 @@ impl EquityService {
             SECTION_EARNINGS => resp.earnings = summary.map(YahooSummary::earnings),
             SECTION_HOLDERS => resp.holders = summary.map(YahooSummary::holders),
             SECTION_SHORT => resp.short = summary.map(YahooSummary::short_interest),
+            SECTION_MODEL => resp.model = summary.map(YahooSummary::earnings_model),
+            SECTION_EVENTS => {
+                let div_entry = cache.get(&div_key.name());
+                let (_, div_snap) = self.source_of(div_entry, as_of, YAHOO);
+                let (divs, splits) = match div_snap.map(|s| &s.payload) {
+                    Some(Payload::Dividends(d, s)) => (d.as_slice(), s.as_slice()),
+                    _ => (&[][..], &[][..]),
+                };
+                resp.refreshing |= div_entry.is_some_and(|e| e.refreshing)
+                    || captured_during(div_entry, as_of, started);
+                resp.events = summary.map(|s| s.events(divs, splits, MAX_EVENT_HISTORY));
+            }
             _ => {
                 let div_entry = cache.get(&div_key.name());
                 let (div_source, div_snap) = self.source_of(div_entry, as_of, YAHOO);
                 let mut history = match div_snap.map(|s| &s.payload) {
-                    Some(Payload::Dividends(rows)) => rows.clone(),
+                    Some(Payload::Dividends(rows, _)) => rows.clone(),
                     _ => Vec::new(),
                 };
                 // Newest MAX_SUMMARY_ROWS (oldest first on the wire).
                 if history.len() > MAX_SUMMARY_ROWS {
                     history.drain(..history.len() - MAX_SUMMARY_ROWS);
                 }
-                resp.refreshing |= div_entry.is_some_and(|e| e.refreshing);
+                resp.refreshing |= div_entry.is_some_and(|e| e.refreshing)
+                    || captured_during(div_entry, as_of, started);
                 // The history alone is an answer when the summary has none (and vice versa);
                 // the capture time shown is the later of the two.
                 if div_snap.is_some() {
@@ -293,6 +312,9 @@ impl EquityService {
             total: 0,
             sectors: Vec::new(),
             rows: Vec::new(),
+            groups: Vec::new(),
+            focus_sector: None,
+            focus_industry: None,
         };
         if self.scanner.is_none() {
             resp.source.reason = Some(NO_SOURCE.to_owned());
@@ -315,6 +337,18 @@ impl EquityService {
             .into_iter()
             .take(64)
             .collect();
+        if req.groups {
+            resp.groups = sector_groups(universe);
+        }
+        if let Some(focus) = req.focus.as_deref() {
+            if let Some(row) = universe
+                .iter()
+                .find(|r| r.ticker.eq_ignore_ascii_case(focus))
+            {
+                resp.focus_sector.clone_from(&row.sector);
+                resp.focus_industry.clone_from(&row.industry);
+            }
+        }
         let mut hits: Vec<&ScreenRowDto> = universe.iter().filter(|r| matches(r, &req)).collect();
         sort_rows(&mut hits, &req.sort, req.descending);
         resp.total = u32::try_from(hits.len()).unwrap_or(u32::MAX);
@@ -440,7 +474,7 @@ impl EquityService {
                 yahoo
                     .fetch_dividends(symbol)
                     .await
-                    .map(Payload::Dividends)
+                    .map(|(d, s)| Payload::Dividends(d, s))
                     .map_err(|e| error_code(&e))
             }
             Key::Screen(market) => {
@@ -485,6 +519,110 @@ impl EquityService {
             }
         }
     }
+}
+
+/// Sector rows (largest first), each followed by its industries (largest first), over the
+/// whole universe: member count, total market cap, cap-weighted day change and YTD
+/// performance, median P/E and the largest members.
+fn sector_groups(universe: &[ScreenRowDto]) -> Vec<SectorGroupDto> {
+    #[derive(Default)]
+    struct Acc<'a> {
+        rows: Vec<&'a ScreenRowDto>,
+    }
+    fn group(sector: &str, industry: Option<&str>, acc: &Acc<'_>) -> SectorGroupDto {
+        let mcap: f64 = acc.rows.iter().filter_map(|r| r.mcap_usd).sum();
+        let weighted = |f: fn(&ScreenRowDto) -> Option<f64>| {
+            let (num, den) = acc
+                .rows
+                .iter()
+                .filter_map(|r| Some((f(r)?, r.mcap_usd?)))
+                .fold((0.0, 0.0), |(n, d), (v, w)| (n + v * w, d + w));
+            (den > 0.0).then(|| num / den)
+        };
+        let mut pes: Vec<f64> = acc
+            .rows
+            .iter()
+            .filter_map(|r| r.pe)
+            .filter(|p| *p > 0.0)
+            .collect();
+        pes.sort_by(f64::total_cmp);
+        let pe_median = (!pes.is_empty()).then(|| {
+            let m = pes.len() / 2;
+            if pes.len().is_multiple_of(2) {
+                (pes[m - 1] + pes[m]) / 2.0
+            } else {
+                pes[m]
+            }
+        });
+        let mut leaders: Vec<&&ScreenRowDto> = acc.rows.iter().collect();
+        leaders.sort_by(|a, b| {
+            b.mcap_usd
+                .unwrap_or(0.0)
+                .total_cmp(&a.mcap_usd.unwrap_or(0.0))
+        });
+        SectorGroupDto {
+            sector: sector.to_owned(),
+            industry: industry.map(str::to_owned),
+            members: u32::try_from(acc.rows.len()).unwrap_or(u32::MAX),
+            mcap_usd: (mcap > 0.0).then_some(mcap),
+            chg_pct: weighted(|r| r.chg_pct),
+            perf_ytd_pct: weighted(|r| r.perf_ytd_pct),
+            pe_median,
+            leaders: leaders
+                .into_iter()
+                .take(5)
+                .map(|r| r.ticker.clone())
+                .collect(),
+        }
+    }
+    let mut sectors: HashMap<&str, (Acc<'_>, HashMap<&str, Acc<'_>>)> = HashMap::new();
+    for r in universe {
+        let Some(sector) = r.sector.as_deref() else {
+            continue;
+        };
+        let entry = sectors.entry(sector).or_default();
+        entry.0.rows.push(r);
+        let industry = r.industry.as_deref().unwrap_or("Other");
+        entry.1.entry(industry).or_default().rows.push(r);
+    }
+    let by_cap = |g: &SectorGroupDto| std::cmp::Reverse(ordered(g.mcap_usd.unwrap_or(0.0)));
+    let mut out_sectors: Vec<(SectorGroupDto, Vec<SectorGroupDto>)> = sectors
+        .iter()
+        .map(|(sector, (acc, industries))| {
+            let mut inds: Vec<SectorGroupDto> = industries
+                .iter()
+                .map(|(ind, a)| group(sector, Some(ind), a))
+                .collect();
+            inds.sort_by_key(by_cap);
+            (group(sector, None, acc), inds)
+        })
+        .collect();
+    out_sectors.sort_by_key(|(g, _)| by_cap(g));
+    let mut out = Vec::new();
+    for (g, inds) in out_sectors {
+        out.push(g);
+        out.extend(inds);
+    }
+    out.truncate(MAX_SCREEN_GROUPS);
+    out
+}
+
+/// The entry's first capture landed during this request, after its `as_of` (the cold
+/// wait): the answer leaves it out (Rule D3) but is not settled, so the client asks again
+/// with a later `as_of`. A capture from before the request never counts, so a historical
+/// query cannot loop.
+fn captured_during(entry: Option<&Entry>, as_of: Timestamp, started: Timestamp) -> bool {
+    entry
+        .and_then(|e| e.snapshot.as_ref())
+        .is_some_and(|s| s.known_at > as_of && s.known_at >= started)
+}
+
+/// A total order key for a finite market cap.
+fn ordered(x: f64) -> i64 {
+    // Market caps are below 1e15 US$: cents fit an i64.
+    #[allow(clippy::cast_possible_truncation)]
+    let v = (x * 100.0).round() as i64;
+    v
 }
 
 /// Drops the least recently refreshed idle key.

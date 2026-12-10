@@ -29,9 +29,9 @@ pub const SNAPSHOT_FIELDS: [&str; 5] = [
 /// Cover-page shares outstanding (US only): the values of the latest date in the
 /// latest-known filing for that date. More than one distinct value there means several
 /// share classes, so the field is `None` (brief §5 accepted risk).
-fn shares_outstanding(facts: &[Fact]) -> Option<Cell> {
+pub(crate) fn shares_outstanding<'f>(facts: impl IntoIterator<Item = &'f Fact>) -> Option<Cell> {
     let candidates: Vec<&Fact> = facts
-        .iter()
+        .into_iter()
         .filter(|fact| {
             fact.taxonomy == DEI_TAXONOMY
                 && fact.concept == DEI_SHARES_OUTSTANDING

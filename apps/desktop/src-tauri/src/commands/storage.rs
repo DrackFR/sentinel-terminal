@@ -25,12 +25,14 @@ use sentinel_core::econ_calendar::{
     ReleaseObservationLink, ReleaseStatus, SchedulePrecision, ScheduledFor, TzName,
 };
 use sentinel_core::fundamentals::{
-    build_statement, snapshot_fields, Freq, FundamentalsError, IssuerId, Statement,
+    build_kpis, build_metrics, build_statement, list_filings, snapshot_fields, Freq,
+    FundamentalsError, IssuerId, MetricSet, Statement,
 };
 use sentinel_core::macro_catalog::{
     catalog_for, focus_annual_series, CalendarLink, ChartTransform, MacroFrequency, MacroRegion,
     MacroSource, FOCUS_ANNUAL_INDICATORS, FOCUS_REFERENCE_YEARS, MACRO_CATALOG,
 };
+use sentinel_core::returns::{return_stats, stat_batch};
 use sentinel_core::{
     is_personal_use_provider_id, ohlcv_arrow_schema, AnalyticalBatch, Figi, MacroObservation,
     PointInTimeQuery, PriceAdjustmentMode, ProviderId, SeriesId, VintageId,
@@ -282,11 +284,26 @@ pub const DATASET_REF_PROFILE: &str = "ref.profile";
 pub const DATASET_REF_SNAPSHOT: &str = "ref.snapshot";
 /// `fa.statements` (vertical slice 2): one statement table, params `statement`, `freq`.
 pub const DATASET_FA_STATEMENTS: &str = "fa.statements";
+/// `cf.filings` (`CF`, equities batch H): the stored publications, newest first.
+pub const DATASET_CF_FILINGS: &str = "cf.filings";
+/// `cf.view` (`CF`): the cash-flow view, params `freq`, `periods`.
+pub const DATASET_CF_VIEW: &str = "cf.view";
+/// `ra.ratios` (`RA`): ratio analysis over time, params `freq`, `periods`.
+pub const DATASET_RA_RATIOS: &str = "ra.ratios";
+/// `kpi.summary` (`KPI`): the key-metrics summary.
+pub const DATASET_KPI_SUMMARY: &str = "kpi.summary";
+/// `stat.returns` (`STAT`): return statistics of the stored daily closes.
+pub const DATASET_STAT_RETURNS: &str = "stat.returns";
 /// The datasets `fetch_dataset_arrow` serves; every other id answers `NotReady`.
-pub const SERVED_DATASETS: [&str; 3] = [
+pub const SERVED_DATASETS: [&str; 8] = [
     DATASET_REF_PROFILE,
     DATASET_REF_SNAPSHOT,
     DATASET_FA_STATEMENTS,
+    DATASET_CF_FILINGS,
+    DATASET_CF_VIEW,
+    DATASET_RA_RATIOS,
+    DATASET_KPI_SUMMARY,
+    DATASET_STAT_RETURNS,
 ];
 /// Default columns of `fa.statements` per frequency (brief §1: 5 fiscal years or 8 quarters).
 const ANNUAL_PERIODS: usize = 5;
@@ -502,6 +519,152 @@ fn fundamentals_error(error: &FundamentalsError) -> IpcError {
     }
 }
 
+/// `params.freq` of the metric tables (`annual` | `quarterly`) and its column count.
+fn metric_params(
+    params: &std::collections::BTreeMap<String, String>,
+) -> Result<(Freq, usize), IpcError> {
+    let freq = match params.get("freq").map(String::as_str) {
+        Some("annual") | None => Freq::Annual,
+        Some("quarterly") => Freq::Quarterly,
+        _ => {
+            return Err(IpcError::invalid_argument(
+                "freq",
+                "must be annual or quarterly",
+            ))
+        }
+    };
+    Ok((freq, periods_param(params, freq)?))
+}
+
+/// The listing's raw daily closes known at `as_of` (Rule D3), oldest first, and whether a
+/// personal-use source served any of them.
+async fn closes_at(
+    storage: &StorageHandles,
+    figi: &Figi,
+    as_of: jiff::Timestamp,
+) -> Result<(Vec<(Date, f64)>, bool), IpcError> {
+    let as_of_ns = to_ns(as_of);
+    let batch = storage
+        .analytical
+        .query_raw_ohlcv_arrow(figi, i64::MIN, as_of_ns, as_of_ns)
+        .await?;
+    let bars = batch
+        .to_ohlcv_bars()
+        .map_err(|_| IpcError::internal("ohlcv_schema"))?;
+    if bars.is_empty() {
+        return Ok((Vec::new(), false));
+    }
+    let closes = bars
+        .iter()
+        .filter_map(|b| {
+            let t = jiff::Timestamp::from_nanosecond(i128::from(b.timestamp_ns)).ok()?;
+            Some((t.to_zoned_datetime(jiff::tz::TimeZone::UTC).date(), b.close))
+        })
+        .collect();
+    let sources = storage
+        .analytical
+        .query_raw_ohlcv_sources(figi, i64::MIN, as_of_ns, as_of_ns)
+        .await?;
+    Ok((
+        closes,
+        sources.iter().any(|p| is_personal_use_provider_id(p)),
+    ))
+}
+
+/// `batch` with the personal-use schema label when `personal` (D5).
+fn labelled(batch: RecordBatch, personal: bool) -> Result<RecordBatch, IpcError> {
+    if !personal {
+        return Ok(batch);
+    }
+    let schema = batch.schema().as_ref().clone().with_metadata(
+        [(
+            USE_CLASS_METADATA_KEY.to_owned(),
+            PERSONAL_USE_METADATA_VALUE.to_owned(),
+        )]
+        .into_iter()
+        .collect::<std::collections::HashMap<String, String>>(),
+    );
+    batch
+        .with_schema(Arc::new(schema))
+        .map_err(|_| IpcError::internal("arrow_encode"))
+}
+
+/// The stored filings of the listing `figi` known at `as_of`, as `EVT` rows (newest first,
+/// at most 60). Empty when storage is not open, the listing was never synced or the read
+/// fails: `EVT` then shows the host's events alone.
+pub async fn filing_events(
+    storage: Result<&StorageHandles, IpcError>,
+    figi: &str,
+    as_of: Option<&str>,
+) -> Vec<serde_json::Map<String, serde_json::Value>> {
+    let rows = async {
+        let as_of = parse_as_of("asOfUtc", as_of.unwrap_or_default()).ok()?;
+        let figi = Figi::parse(figi).ok()?;
+        let storage = storage.ok()?;
+        let link_batch = storage
+            .analytical
+            .query_issuer_link_arrow(&figi, as_of)
+            .await
+            .ok()?;
+        let link = read_link(link_batch.record_batch()).ok()??;
+        let facts = storage
+            .analytical
+            .query_fundamental_facts_arrow(&link.issuer, &[], as_of, false)
+            .await
+            .ok()?;
+        let filings = list_filings(&link.issuer, facts.record_batch(), as_of).ok()?;
+        Some(filing_rows(&filings))
+    };
+    rows.await.unwrap_or_default()
+}
+
+fn filing_rows(filings: &RecordBatch) -> Vec<serde_json::Map<String, serde_json::Value>> {
+    use serde_json::json;
+    let col = |n: &str| {
+        filings
+            .column_by_name(n)
+            .and_then(|c| c.as_any().downcast_ref::<StringArray>())
+    };
+    let (Some(form), Some(source), Some(known), Some(label), Some(end), Some(vintage)) = (
+        col("form"),
+        col("source"),
+        col("known_at_utc"),
+        col("period_label"),
+        col("period_end"),
+        col("vintage_id"),
+    ) else {
+        return Vec::new();
+    };
+    (0..filings.num_rows().min(60))
+        .filter_map(|i| {
+            let known_at = known.value(i);
+            let day = known_at.get(..10)?.to_owned();
+            let period = (!label.is_null(i)).then(|| label.value(i).to_owned());
+            let title = match &period {
+                Some(p) => format!("{} filed ({p})", form.value(i)),
+                None => format!("{} filed", form.value(i)),
+            };
+            let mut detail = format!("Publication {}", vintage.value(i));
+            if !end.is_null(i) {
+                detail.push_str(&format!(" · period end {}", end.value(i)));
+            }
+            match json!({
+                "date": day,
+                "kind": "filing",
+                "title": title,
+                "estimated": false,
+                "source": source.value(i),
+                "personal_use": false,
+                "known_at": known_at,
+                "detail": detail,
+            }) {
+                serde_json::Value::Object(m) => Some(m),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
 async fn encode(batch: RecordBatch) -> Result<Vec<u8>, IpcError> {
     tokio::task::spawn_blocking(move || encode_stream(&batch))
         .await
@@ -544,7 +707,24 @@ pub async fn dataset_arrow_bytes(
     } else {
         None
     };
+    let metric = if args.dataset == DATASET_CF_VIEW || args.dataset == DATASET_RA_RATIOS {
+        Some(metric_params(&args.params)?)
+    } else {
+        None
+    };
     let storage = storage?;
+    // STAT reads the stored closes only (any priced listing, no filings needed).
+    if args.dataset == DATASET_STAT_RETURNS {
+        let (closes, personal) = closes_at(storage, &figi, as_of).await?;
+        if closes.is_empty() {
+            return Err(IpcError::NotReady {
+                component: "ohlcv".to_owned(),
+            });
+        }
+        let (stats, splits) = return_stats(&closes);
+        let batch = stat_batch(&stats, &splits).map_err(|_| IpcError::internal("arrow_encode"))?;
+        return encode(labelled(batch, personal)?).await;
+    }
     let link_batch = storage
         .analytical
         .query_issuer_link_arrow(&figi, as_of)
@@ -574,6 +754,54 @@ pub async fn dataset_arrow_bytes(
                 as_of,
             )
             .map_err(|e| fundamentals_error(&e))?
+        }
+        (DATASET_CF_FILINGS, _) => {
+            let facts = storage
+                .analytical
+                .query_fundamental_facts_arrow(&link.issuer, &[], as_of, false)
+                .await?;
+            list_filings(&link.issuer, facts.record_batch(), as_of)
+                .map_err(|e| fundamentals_error(&e))?
+        }
+        (DATASET_CF_VIEW | DATASET_RA_RATIOS, _) => {
+            let (freq, periods) = metric.ok_or_else(|| IpcError::internal("dataset_dispatch"))?;
+            let facts = storage
+                .analytical
+                .query_fundamental_facts_arrow(&link.issuer, &[], as_of, false)
+                .await?;
+            let (set, (closes, personal)) = if args.dataset == DATASET_RA_RATIOS {
+                (MetricSet::Ratios, closes_at(storage, &figi, as_of).await?)
+            } else {
+                (MetricSet::CashFlow, (Vec::new(), false))
+            };
+            let batch = build_metrics(
+                &link.issuer,
+                facts.record_batch(),
+                set,
+                freq,
+                periods,
+                link.share_class.as_deref(),
+                &closes,
+                as_of,
+            )
+            .map_err(|e| fundamentals_error(&e))?;
+            labelled(batch, personal)?
+        }
+        (DATASET_KPI_SUMMARY, _) => {
+            let facts = storage
+                .analytical
+                .query_fundamental_facts_arrow(&link.issuer, &[], as_of, false)
+                .await?;
+            let (closes, personal) = closes_at(storage, &figi, as_of).await?;
+            let batch = build_kpis(
+                &link.issuer,
+                facts.record_batch(),
+                link.share_class.as_deref(),
+                &closes,
+                as_of,
+            )
+            .map_err(|e| fundamentals_error(&e))?;
+            labelled(batch, personal)?
         }
         (_, Some((statement, freq, periods))) => {
             let facts = storage
@@ -614,7 +842,13 @@ pub async fn fetch_dataset_arrow(
     }
     // Equities batch C: ANR, EE/EEG, ERN, DVD, HDS, SI and EQS come from the host.
     if crate::commands::equity::is_equity_dataset(&args.dataset) {
-        return crate::commands::equity::equity_dataset_bytes(&state.host, &args)
+        // EVT adds the stored filings (official sources) to the host's dated events.
+        let filings = if args.dataset == crate::commands::equity::DATASET_EVENTS {
+            filing_events(state.storage(), &args.key, args.as_of_utc.as_deref()).await
+        } else {
+            Vec::new()
+        };
+        return crate::commands::equity::equity_dataset_bytes(&state.host, &args, filings)
             .await
             .map(Response::new);
     }

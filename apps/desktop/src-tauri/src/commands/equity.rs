@@ -13,7 +13,8 @@ use arrow_array::{ArrayRef, BooleanArray, Float64Array, RecordBatch, StringArray
 use arrow_schema::{DataType, Field, Schema};
 use sentinel_core::equity::{
     EquityScreenReq, EquityScreenResp, EquitySummaryReq, EquitySummaryResp, SECTION_ANALYST,
-    SECTION_DIVIDENDS, SECTION_EARNINGS, SECTION_ESTIMATES, SECTION_HOLDERS, SECTION_SHORT,
+    SECTION_DIVIDENDS, SECTION_EARNINGS, SECTION_ESTIMATES, SECTION_EVENTS, SECTION_HOLDERS,
+    SECTION_MODEL, SECTION_SHORT,
 };
 use sentinel_core::shp1::{ControlOp, IndexRowState, MonitorSourceDto};
 use sentinel_core::{PERSONAL_USE_METADATA_VALUE, USE_CLASS_METADATA_KEY};
@@ -32,8 +33,14 @@ pub const DATASET_DIVIDENDS: &str = "eq.dividends";
 pub const DATASET_HOLDERS: &str = "eq.holders";
 pub const DATASET_SHORT: &str = "eq.short";
 pub const DATASET_SCREEN: &str = "eq.screen";
+/// `EM`: the earnings model (equities batch H).
+pub const DATASET_MODEL: &str = "eq.model";
+/// `EVT`: corporate events; the host's dated events plus the stored filings.
+pub const DATASET_EVENTS: &str = "eq.events";
+/// `GICS`: the screener's sector / industry groups (not the licensed GICS).
+pub const DATASET_SECTORS: &str = "eq.sectors";
 /// Equity datasets this module serves.
-pub const EQUITY_DATASETS: [&str; 7] = [
+pub const EQUITY_DATASETS: [&str; 10] = [
     DATASET_ANALYST,
     DATASET_ESTIMATES,
     DATASET_EARNINGS,
@@ -41,6 +48,9 @@ pub const EQUITY_DATASETS: [&str; 7] = [
     DATASET_HOLDERS,
     DATASET_SHORT,
     DATASET_SCREEN,
+    DATASET_MODEL,
+    DATASET_EVENTS,
+    DATASET_SECTORS,
 ];
 
 /// `true` when `dataset` is served here.
@@ -57,6 +67,8 @@ fn section_of(dataset: &str) -> Option<&'static str> {
         DATASET_DIVIDENDS => Some(SECTION_DIVIDENDS),
         DATASET_HOLDERS => Some(SECTION_HOLDERS),
         DATASET_SHORT => Some(SECTION_SHORT),
+        DATASET_MODEL => Some(SECTION_MODEL),
+        DATASET_EVENTS => Some(SECTION_EVENTS),
         _ => None,
     }
 }
@@ -159,6 +171,8 @@ pub fn screen_request(args: &DatasetArrowArgs) -> Result<EquityScreenReq, IpcErr
         descending: args.params.get("desc").is_none_or(|v| v != "0"),
         limit,
         as_of: as_of.to_string(),
+        groups: false,
+        focus: None,
     };
     req.validate().map_err(|_| {
         IpcError::invalid_argument("params", "unsupported market, sort, limit or bound")
@@ -166,13 +180,54 @@ pub fn screen_request(args: &DatasetArrowArgs) -> Result<EquityScreenReq, IpcErr
     Ok(req)
 }
 
-/// Serves an equity dataset through the host.
+/// `eq.sectors` request: key `GICS.<market>` (`US` | `BR`), optional param `focus` (a
+/// ticker whose sector and industry the answer names).
+///
+/// # Errors
+/// [`IpcError::InvalidArgument`].
+pub fn sectors_request(args: &DatasetArrowArgs) -> Result<EquityScreenReq, IpcError> {
+    let as_of = parse_as_of("asOfUtc", args.as_of_utc.as_deref().unwrap_or_default())?;
+    let market = args
+        .key
+        .strip_prefix("GICS.")
+        .ok_or_else(|| IpcError::invalid_argument("key", "must be GICS.<market>"))?;
+    only_params(args, &["focus"])?;
+    let req = EquityScreenReq {
+        market: market.to_owned(),
+        sector: None,
+        mcap_min: None,
+        mcap_max: None,
+        pe_min: None,
+        pe_max: None,
+        div_yield_min: None,
+        chg_min: None,
+        chg_max: None,
+        volume_min: None,
+        sort: "mcap".to_owned(),
+        descending: true,
+        limit: 1,
+        as_of: as_of.to_string(),
+        groups: true,
+        focus: args
+            .params
+            .get("focus")
+            .map(|t| t.trim().to_ascii_uppercase().replace(['.', '/'], "-"))
+            .filter(|t| !t.is_empty()),
+    };
+    req.validate()
+        .map_err(|_| IpcError::invalid_argument("params", "bad market or focus"))?;
+    Ok(req)
+}
+
+/// Serves an equity dataset through the host. `filings` are the stored filings of the
+/// listing as `EVT` rows (only `eq.events` reads them).
 ///
 /// # Errors
 /// `InvalidArgument`, or the host call's error (`IpcError::Host`, `NotReady`).
 pub async fn equity_dataset_bytes(
     host: &HostHandle,
     args: &DatasetArrowArgs,
+    filings: Vec<Map<String, Value>>,
 ) -> Result<Vec<u8>, IpcError> {
     let protocol = |_| IpcError::host("HOST_PROTOCOL");
     let batch = if args.dataset == DATASET_SCREEN {
@@ -180,6 +235,24 @@ pub async fn equity_dataset_bytes(
         let resp: EquityScreenResp = host.call(ControlOp::EquityScreen, &req).await?;
         resp.validate().map_err(protocol)?;
         screen_batch(&resp)?
+    } else if args.dataset == DATASET_SECTORS {
+        let req = sectors_request(args)?;
+        let resp: EquityScreenResp = host.call(ControlOp::EquityScreen, &req).await?;
+        resp.validate().map_err(protocol)?;
+        sectors_batch(&resp)?
+    } else if args.dataset == DATASET_EVENTS {
+        let req = summary_request(args)?;
+        // Personal use off (or the host down): the stored filings still answer.
+        let resp: Result<EquitySummaryResp, IpcError> =
+            host.call(ControlOp::EquitySummary, &req).await;
+        match resp {
+            Ok(resp) => {
+                resp.validate().map_err(protocol)?;
+                events_batch(Some(&resp), filings)?
+            }
+            Err(err) if filings.is_empty() => return Err(err),
+            Err(_) => events_batch(None, filings)?,
+        }
     } else {
         let req = summary_request(args)?;
         let resp: EquitySummaryResp = host.call(ControlOp::EquitySummary, &req).await?;
@@ -318,6 +391,54 @@ const SHORT: &[(&str, T)] = &[
     ("prior_date", T::Utf8),
     ("float_shares", T::F64),
     ("shares_out", T::F64),
+];
+
+const MODEL: &[(&str, T)] = &[
+    ("period", T::Utf8),
+    ("kind", T::Utf8),
+    ("status", T::Utf8),
+    ("code", T::Utf8),
+    ("end_date", T::Utf8),
+    ("eps_actual", T::F64),
+    ("eps_estimate", T::F64),
+    ("eps_low", T::F64),
+    ("eps_high", T::F64),
+    ("surprise_pct", T::F64),
+    ("revenue_actual", T::F64),
+    ("earnings_actual", T::F64),
+    ("revenue_estimate", T::F64),
+    ("revenue_low", T::F64),
+    ("revenue_high", T::F64),
+    ("eps_growth", T::F64),
+    ("revenue_growth", T::F64),
+    ("analysts", T::U32),
+    ("eps_30d_ago", T::F64),
+];
+
+/// `EVT` rows: the host's dated events (`source = yahoo`, personal use) and the stored
+/// filings (`source = sec_edgar | cvm_dados_abertos`, `date` = the day they became public).
+const EVENTS: &[(&str, T)] = &[
+    ("date", T::Utf8),
+    ("end_date", T::Utf8),
+    ("kind", T::Utf8),
+    ("title", T::Utf8),
+    ("value", T::F64),
+    ("estimated", T::Bool),
+    ("source", T::Utf8),
+    ("personal_use", T::Bool),
+    ("known_at", T::Utf8),
+    ("detail", T::Utf8),
+];
+
+const SECTORS: &[(&str, T)] = &[
+    ("sector", T::Utf8),
+    ("industry", T::Utf8),
+    ("members", T::U32),
+    ("mcap_usd", T::F64),
+    ("chg_pct", T::F64),
+    ("perf_ytd_pct", T::F64),
+    ("pe_median", T::F64),
+    ("leaders", T::Utf8),
 ];
 
 const SCREEN: &[(&str, T)] = &[
@@ -506,12 +627,91 @@ pub fn summary_batch(dataset: &str, resp: &EquitySummaryResp) -> Result<RecordBa
             }
             HOLDERS
         }
+        DATASET_MODEL => {
+            rows.extend(resp.model.iter().flatten().map(|m| row(None, m)));
+            MODEL
+        }
         _ => {
             rows.extend(resp.short.iter().map(|s| row(None, s)));
             SHORT
         }
     };
     build(schema, &rows, status, personal)
+}
+
+/// The `eq.events` batch: the host's events (when it answered) then the stored filings,
+/// newest first. The schema carries the personal-use label only when a host row is shown.
+///
+/// # Errors
+/// `IpcError::Host("HOST_PROTOCOL")` if Arrow rejects the columns.
+pub fn events_batch(
+    resp: Option<&EquitySummaryResp>,
+    filings: Vec<Map<String, Value>>,
+) -> Result<RecordBatch, IpcError> {
+    let mut rows: Vec<Map<String, Value>> = Vec::new();
+    let (status, personal) = match resp {
+        Some(resp) => {
+            let known = resp.source.known_at.clone();
+            let source = resp.source.source.clone();
+            for e in resp.events.iter().flatten() {
+                let mut r = row(None, e);
+                r.insert("source".to_owned(), json!(source));
+                r.insert("personal_use".to_owned(), json!(resp.source.personal_use));
+                r.insert("known_at".to_owned(), json!(known));
+                rows.push(r);
+            }
+            (
+                status_json(
+                    &resp.source,
+                    resp.refreshing,
+                    json!({ "symbol": resp.symbol, "name": resp.name, "currency": resp.currency,
+                        "financial_currency": resp.financial_currency, "filings": filings.len() }),
+                ),
+                resp.source.personal_use && resp.events.as_ref().is_some_and(|e| !e.is_empty()),
+            )
+        }
+        None => (
+            json!({ "state": "unavailable", "reason": "HOST_UNAVAILABLE", "refreshing": false,
+                "personal_use": false, "filings": filings.len() })
+            .to_string(),
+            false,
+        ),
+    };
+    rows.extend(filings);
+    rows.sort_by(|a, b| {
+        let d = |r: &Map<String, Value>| {
+            r.get("date")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned()
+        };
+        d(b).cmp(&d(a))
+    });
+    build(EVENTS, &rows, status, personal)
+}
+
+/// The `eq.sectors` batch (`GICS`): the groups, leaders joined by `, `; the focus
+/// listing's sector and industry ride the status.
+///
+/// # Errors
+/// `IpcError::Host("HOST_PROTOCOL")` if Arrow rejects the columns.
+pub fn sectors_batch(resp: &EquityScreenResp) -> Result<RecordBatch, IpcError> {
+    let status = status_json(
+        &resp.source,
+        resp.refreshing,
+        json!({ "market": resp.market, "focus_sector": resp.focus_sector,
+            "focus_industry": resp.focus_industry, "taxonomy": "screener" }),
+    );
+    let rows: Vec<_> = resp
+        .groups
+        .iter()
+        .map(|g| {
+            let mut r = row(None, g);
+            r.insert("leaders".to_owned(), json!(g.leaders.join(", ")));
+            r
+        })
+        .collect();
+    build(SECTORS, &rows, status, resp.source.personal_use)
 }
 
 /// The `eq.screen` batch.
@@ -626,6 +826,8 @@ mod tests {
             dividends: None,
             holders: None,
             short: None,
+            model: None,
+            events: None,
         };
         let batch = summary_batch(DATASET_ANALYST, &resp).unwrap();
         assert_eq!(batch.num_rows(), 2);

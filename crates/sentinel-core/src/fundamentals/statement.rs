@@ -45,7 +45,7 @@ pub(crate) fn visible_facts(
 
 /// The latest-known row per stored key (the storage `QUALIFY` order: `known_at DESC,
 /// vintage_id DESC`; then the larger value, so the result never depends on row order).
-pub(crate) fn latest_per_key(facts: &[Fact]) -> Vec<&Fact> {
+pub(crate) fn latest_per_key<'f>(facts: impl IntoIterator<Item = &'f Fact>) -> Vec<&'f Fact> {
     type Key<'a> = (
         &'a str,
         &'a str,
@@ -54,7 +54,7 @@ pub(crate) fn latest_per_key(facts: &[Fact]) -> Vec<&Fact> {
         Option<jiff::civil::Date>,
         jiff::civil::Date,
     );
-    let mut latest: HashMap<Key<'_>, &Fact> = HashMap::new();
+    let mut latest: HashMap<Key<'f>, &'f Fact> = HashMap::new();
     for fact in facts {
         let key = (
             fact.taxonomy.as_str(),
@@ -265,16 +265,30 @@ pub fn build_statement(
             (def, series)
         })
         .collect();
+    let named: Vec<(&'static str, &'static str, &BTreeMap<PeriodKey, Cell>)> = lines
+        .iter()
+        .map(|(def, series)| (def.id, def.label(market), series))
+        .collect();
+    table_batch(market, &named, periods)
+}
+
+/// Writes `fa_statement_schema` rows for named per-period series (one row per line ×
+/// column). The columns are the union of the series' periods, the newest `periods` kept,
+/// oldest first.
+pub(crate) fn table_batch(
+    market: Market,
+    lines: &[(&str, &str, &BTreeMap<PeriodKey, Cell>)],
+    periods: usize,
+) -> Result<RecordBatch, FundamentalsError> {
     let mut columns: BTreeMap<PeriodKey, jiff::civil::Date> = BTreeMap::new();
-    for (_, series) in &lines {
-        for (key, cell) in series {
+    for (_, _, series) in lines {
+        for (key, cell) in series.iter() {
             let end = columns.entry(*key).or_insert(cell.period_end);
             *end = (*end).max(cell.period_end);
         }
     }
     let skip = columns.len().saturating_sub(periods);
     let columns: Vec<(PeriodKey, jiff::civil::Date)> = columns.into_iter().skip(skip).collect();
-
     let rows = lines.len() * columns.len();
     let mut line_id = StringBuilder::new();
     let mut line_label = StringBuilder::new();
@@ -293,12 +307,12 @@ pub fn build_statement(
     let mut formula = StringBuilder::new();
     let mut source_known_at = StringBuilder::new();
     let mut derived = BooleanBuilder::with_capacity(rows);
-    for (line_index, (def, series)) in lines.iter().enumerate() {
+    for (line_index, (id, label, series)) in lines.iter().enumerate() {
         for (column_index, (key, end)) in columns.iter().enumerate() {
             let year = u16::try_from(key.fiscal_year)
                 .map_err(|_| FundamentalsError::InvalidInput("fiscal year out of range"))?;
-            line_id.append_value(def.id);
-            line_label.append_value(def.label(market));
+            line_id.append_value(id);
+            line_label.append_value(label);
             line_order.append_value(u32::try_from(line_index).unwrap_or(u32::MAX));
             period_label.append_value(key.label(market));
             period_order.append_value(u32::try_from(column_index).unwrap_or(u32::MAX));

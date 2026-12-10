@@ -138,6 +138,12 @@ impl Supervisor {
             handle.detach();
             let decision = match outcome {
                 Outcome::Shutdown => return,
+                Outcome::Restart => {
+                    // A requested restart (e.g. SET's personal-use switch) is never a crash.
+                    policy.reset();
+                    handle.set_state(HostStateDto::Starting, Some("restart_requested"));
+                    continue;
+                }
                 Outcome::Ended(end) => policy.on_end(end, Instant::now(), random_jitter()),
                 Outcome::Fault(reason) => Decision::Fault { reason },
             };
@@ -178,6 +184,8 @@ enum Outcome {
     Ended(SessionEnd),
     Fault(&'static str),
     Shutdown,
+    /// `host_restart()` on a running host: it was stopped gracefully; spawn again now.
+    Restart,
 }
 
 async fn idle_until_shutdown(cmds: &mut mpsc::Receiver<SupervisorCmd>) {
@@ -412,7 +420,13 @@ async fn run_child(
                     }
                 }
                 cmd = cmds.recv() => match cmd {
-                    Some(SupervisorCmd::Restart) => {}
+                    Some(SupervisorCmd::Restart) => {
+                        tracing::info!(target: "sentinel::host", "host restart requested");
+                        handle.detach();
+                        handle.set_state(HostStateDto::Restarting, Some("restart_requested"));
+                        graceful(Some(&conn), &mut child, stdin).await;
+                        return Outcome::Restart;
+                    }
                     Some(SupervisorCmd::Shutdown(done)) => {
                         handle.set_state(HostStateDto::Disabled, Some("shutting_down"));
                         graceful(Some(&conn), &mut child, stdin).await;

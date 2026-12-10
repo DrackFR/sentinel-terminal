@@ -55,7 +55,9 @@ pub use parse::{
     YahooMeta, YahooQuote, YahooSearchHit,
 };
 pub use session::{YahooSession, CRUMB_TTL_SECS, DEFAULT_COOKIE_URL};
-pub use summary::{parse_dividend_events, parse_summary, YahooSummary, SUMMARY_MODULES};
+pub use summary::{
+    parse_dividend_events, parse_split_events, parse_summary, YahooSummary, SUMMARY_MODULES,
+};
 pub use symbols::{
     encode_path_segment, escape_alias, exchange_suffix, to_yahoo_symbol, unescape_alias,
     validate_yahoo_symbol,
@@ -536,14 +538,20 @@ impl Yahoo {
     }
 
     /// Every cash dividend of `symbol` on record (`range=max`, monthly bars, `events=div,splits`),
-    /// as traded (split-unadjusted), oldest first.
+    /// as traded (split-unadjusted), and every share split, both oldest first.
     ///
     /// # Errors
     /// The gateway's errors or a parse error.
     pub async fn fetch_dividends(
         &self,
         symbol: &str,
-    ) -> Result<Vec<sentinel_core::equity::DividendDto>, ProviderError> {
+    ) -> Result<
+        (
+            Vec<sentinel_core::equity::DividendDto>,
+            Vec<sentinel_core::equity::SplitDto>,
+        ),
+        ProviderError,
+    > {
         validate_yahoo_symbol(symbol)?;
         let seg = encode_path_segment(symbol);
         let req = self
@@ -552,7 +560,10 @@ impl Yahoo {
             .with_query("interval", "1mo")
             .with_query("events", "div,splits");
         let resp = self.get_with_crumb_fallback(&req).await?;
-        parse_dividend_events(&resp.body)
+        Ok((
+            parse_dividend_events(&resp.body)?,
+            parse_split_events(&resp.body)?,
+        ))
     }
 
     /// Latest stories about `symbol` (`/v1/finance/search?newsCount=`), newest first.

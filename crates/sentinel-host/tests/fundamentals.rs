@@ -773,3 +773,299 @@ async fn cmd_fa_statements_come_from_synced_facts_as_restated_without_look_ahead
     let before_10k = annual_revenue("2024-11-01T10:01:35Z").await.unwrap();
     assert!(before_10k.is_empty(), "{before_10k:?}");
 }
+
+// ------------------------------------------------- batch H: CF, RA and KPI kernels
+
+/// `company_facts` with an amendment plus the income, cash-flow and balance lines the
+/// CF/RA/KPI kernels read (synthetic values; FY2023 and FY2024 from the 10-K).
+fn rich_facts() -> Value {
+    let mut body = company_facts(true, false);
+    let year =
+        |start: &str, end: &str, v: f64| fact(Some(start), end, v, ACC_10K, "10-K", "2024-11-01");
+    let fy23 = ("2022-10-02", "2023-09-30");
+    let fy24 = ("2023-10-01", "2024-09-28");
+    let flows = |a: f64, b: f64| json!({"units": {"USD": [year(fy23.0, fy23.1, a), year(fy24.0, fy24.1, b)]}});
+    let gaap = body["facts"]["us-gaap"].as_object_mut().unwrap();
+    gaap.insert("NetIncomeLoss".into(), flows(97.0e9, 94.0e9));
+    gaap.insert("OperatingIncomeLoss".into(), flows(114.0e9, 123.0e9));
+    gaap.insert(
+        "NetCashProvidedByUsedInOperatingActivities".into(),
+        flows(110.0e9, 118.0e9),
+    );
+    gaap.insert(
+        "PaymentsToAcquirePropertyPlantAndEquipment".into(),
+        flows(11.0e9, 9.0e9),
+    );
+    gaap.insert(
+        "EarningsPerShareDiluted".into(),
+        json!({"units": {"USD/shares": [year(fy23.0, fy23.1, 6.13), year(fy24.0, fy24.1, 6.08)]}}),
+    );
+    gaap.insert(
+        "StockholdersEquity".into(),
+        json!({"units": {"USD": [
+            fact(None, "2023-09-30", 62.0e9, ACC_10K, "10-K", "2024-11-01"),
+            fact(None, "2024-09-28", 57.0e9, ACC_10K, "10-K", "2024-11-01")
+        ]}}),
+    );
+    body
+}
+
+/// Syncs `rich_facts` and returns the store.
+async fn rich_store() -> (TestHost, AnalyticalStore) {
+    let sec = sec_double(false, false);
+    sec.set(FACTS_PATH, &rich_facts());
+    let t = ready(&sec).await;
+    data_ready(run(&t, fundamentals_req(FIGI_SYNF, "SYNF", "US", false)).await);
+    let store = AnalyticalStore::open(&storage(t.dir.path())).await.unwrap();
+    (t, store)
+}
+
+/// `(row_id, period_label) -> value` of an `fa_statement`-shaped batch.
+fn metric_cells(b: &arrow_array::RecordBatch, id: &str) -> Vec<(String, Option<f64>)> {
+    let text = |n: &str| {
+        b.column_by_name(n)
+            .unwrap()
+            .as_any()
+            .downcast_ref::<StringArray>()
+            .unwrap()
+            .clone()
+    };
+    let (ids, labels) = (text("line_id"), text("period_label"));
+    let values = b
+        .column_by_name("value")
+        .unwrap()
+        .as_any()
+        .downcast_ref::<Float64Array>()
+        .unwrap()
+        .clone();
+    (0..b.num_rows())
+        .filter(|&i| ids.value(i) == id)
+        .map(|i| {
+            (
+                labels.value(i).to_owned(),
+                (!values.is_null(i)).then(|| values.value(i)),
+            )
+        })
+        .collect()
+}
+
+fn close(y: i16, m: i8, d: i8, c: f64) -> (jiff::civil::Date, f64) {
+    (jiff::civil::date(y, m, d), c)
+}
+
+#[tokio::test]
+async fn cmd_cf_filings_and_cash_flow_view_from_synced_facts() {
+    use sentinel_core::fundamentals::{build_metrics, list_filings, Freq, MetricSet};
+
+    let (_t, store) = rich_store().await;
+    let as_of = ts("2100-01-01T00:00:00Z");
+    let facts = store
+        .query_fundamental_facts_arrow(&issuer(), &[], as_of, false)
+        .await
+        .unwrap();
+
+    // Filings: one row per stored filing, newest first, the amendment flagged.
+    let filings = list_filings(&issuer(), facts.record_batch(), as_of).unwrap();
+    let col = |n: &str| {
+        filings
+            .column_by_name(n)
+            .unwrap()
+            .as_any()
+            .downcast_ref::<StringArray>()
+            .unwrap()
+            .clone()
+    };
+    let (forms, known) = (col("form"), col("known_at_utc"));
+    let listed: Vec<(&str, &str)> = (0..filings.num_rows())
+        .map(|i| (forms.value(i), known.value(i)))
+        .collect();
+    assert_eq!(listed[0].0, "10-K/A");
+    assert!(listed[0].1.starts_with("2025-01-15T22:00:00"), "{listed:?}");
+    assert_eq!(listed[1].0, "10-K");
+    assert!(listed[1].1.starts_with("2024-11-01T10:01:36"), "{listed:?}");
+    assert_eq!(listed[2].0, "10-Q");
+    let amendment = filings
+        .column_by_name("amendment")
+        .unwrap()
+        .as_any()
+        .downcast_ref::<arrow_array::BooleanArray>()
+        .unwrap()
+        .clone();
+    assert!(amendment.value(0) && !amendment.value(1));
+
+    // Cash flow by fiscal year: CFO, capex, FCF = CFO − capex and margins on the
+    // restated revenue.
+    let cf = build_metrics(
+        &issuer(),
+        facts.record_batch(),
+        MetricSet::CashFlow,
+        Freq::Annual,
+        5,
+        None,
+        &[],
+        as_of,
+    )
+    .unwrap();
+    assert_eq!(
+        metric_cells(&cf, "cfo"),
+        [
+            ("FY2023".into(), Some(110.0e9)),
+            ("FY2024".into(), Some(118.0e9))
+        ]
+    );
+    assert_eq!(
+        metric_cells(&cf, "fcf"),
+        [
+            ("FY2023".into(), Some(99.0e9)),
+            ("FY2024".into(), Some(109.0e9))
+        ]
+    );
+    let margin = metric_cells(&cf, "fcf_margin")[1].1.unwrap();
+    assert!((margin - 109.0 / 391.5 * 100.0).abs() < 1e-9, "{margin}");
+    // No investing/financing totals were filed: those rows are left out, not zero.
+    assert!(metric_cells(&cf, "cfi").is_empty());
+
+    // Before the 10-K was public there is no annual cash flow at all (D3).
+    let early = ts("2024-11-01T10:01:35Z");
+    let facts = store
+        .query_fundamental_facts_arrow(&issuer(), &[], early, false)
+        .await
+        .unwrap();
+    let cf = build_metrics(
+        &issuer(),
+        facts.record_batch(),
+        MetricSet::CashFlow,
+        Freq::Annual,
+        5,
+        None,
+        &[],
+        early,
+    )
+    .unwrap();
+    assert!(metric_cells(&cf, "cfo").is_empty());
+}
+
+#[tokio::test]
+async fn cmd_ra_ratios_restated_and_multiples_at_first_filing() {
+    use sentinel_core::fundamentals::{build_metrics, Freq, MetricSet};
+
+    let (_t, store) = rich_store().await;
+    let as_of = ts("2100-01-01T00:00:00Z");
+    let facts = store
+        .query_fundamental_facts_arrow(&issuer(), &[], as_of, false)
+        .await
+        .unwrap();
+    // A close the day of the 10-K (not yet known at 10:01Z) must not be used.
+    let closes = [
+        close(2024, 10, 30, 190.0),
+        close(2024, 10, 31, 200.0),
+        close(2024, 11, 1, 260.0),
+        close(2025, 1, 15, 300.0),
+    ];
+    let ra = build_metrics(
+        &issuer(),
+        facts.record_batch(),
+        MetricSet::Ratios,
+        Freq::Annual,
+        5,
+        None,
+        &closes,
+        as_of,
+    )
+    .unwrap();
+    let fy24 = |id: &str| {
+        metric_cells(&ra, id)
+            .into_iter()
+            .find(|(l, _)| l == "FY2024")
+            .and_then(|(_, v)| v)
+    };
+    let near = |got: Option<f64>, want: f64| {
+        let got = got.unwrap_or_else(|| panic!("missing, want {want}"));
+        assert!((got - want).abs() < 1e-9, "{got} vs {want}");
+    };
+    // Margins and growth on the restated revenue (391.5).
+    near(fy24("net_margin"), 94.0 / 391.5 * 100.0);
+    near(fy24("operating_margin"), 123.0 / 391.5 * 100.0);
+    near(fy24("revenue_growth"), (391.5 / 383.0 - 1.0) * 100.0);
+    // ROE on average equity.
+    near(fy24("roe"), 94.0 / ((57.0 + 62.0) / 2.0) * 100.0);
+    // Multiples at the 10-K's first publication: the 2024-10-31 close and the revenue
+    // first reported (391.0), with the cover-page share count.
+    near(fy24("price_at_filing"), 200.0);
+    near(fy24("pe"), 200.0 / 6.08);
+    near(fy24("ps"), 200.0 * 15.1e9 / 391.0e9);
+    near(fy24("pb"), 200.0 * 15.1e9 / 57.0e9);
+
+    // Without any close there is no multiple, and the ratios still stand.
+    let bare = build_metrics(
+        &issuer(),
+        facts.record_batch(),
+        MetricSet::Ratios,
+        Freq::Annual,
+        5,
+        None,
+        &[],
+        as_of,
+    )
+    .unwrap();
+    assert!(metric_cells(&bare, "pe").is_empty());
+    assert!(!metric_cells(&bare, "roe").is_empty());
+}
+
+#[tokio::test]
+async fn cmd_kpi_summary_uses_latest_known_data_and_withholds_after_a_split_jump() {
+    use sentinel_core::fundamentals::build_kpis;
+
+    let (_t, store) = rich_store().await;
+    let as_of = ts("2026-03-04T12:00:00Z");
+    let facts = store
+        .query_fundamental_facts_arrow(&issuer(), &[], as_of, false)
+        .await
+        .unwrap();
+    let kpis = |closes: &[(jiff::civil::Date, f64)]| {
+        let b = build_kpis(&issuer(), facts.record_batch(), None, closes, as_of).unwrap();
+        let ids = b
+            .column_by_name("metric_id")
+            .unwrap()
+            .as_any()
+            .downcast_ref::<StringArray>()
+            .unwrap()
+            .clone();
+        let values = b
+            .column_by_name("value")
+            .unwrap()
+            .as_any()
+            .downcast_ref::<Float64Array>()
+            .unwrap()
+            .clone();
+        (0..b.num_rows())
+            .map(|i| {
+                (
+                    ids.value(i).to_owned(),
+                    (!values.is_null(i)).then(|| values.value(i)),
+                )
+            })
+            .collect::<HashMap<String, Option<f64>>>()
+    };
+    let closes = [close(2026, 3, 2, 240.0), close(2026, 3, 3, 250.0)];
+    let k = kpis(&closes);
+    let near = |got: Option<f64>, want: f64| {
+        let got = got.unwrap_or_else(|| panic!("missing, want {want}"));
+        assert!((got - (want)).abs() / want.abs() < 1e-12, "{got} vs {want}");
+    };
+    near(k["market_cap"], 250.0 * 15.1e9);
+    near(k["pe"], 250.0 / 6.08);
+    near(k["roe"], 94.0 / ((57.0 + 62.0) / 2.0) * 100.0);
+    near(k["revenue_growth"], (391.5 / 383.0 - 1.0) * 100.0);
+
+    // A 2:1 split-like jump after the last filing: the per-share multiples are withheld
+    // rather than mixing pre- and post-split figures.
+    let split = [close(2026, 3, 2, 500.0), close(2026, 3, 3, 250.0)];
+    let k = kpis(&split);
+    assert_eq!(k["pe"], None);
+    assert_eq!(k["market_cap"], None);
+    // Without prices, the fundamentals still stand.
+    let k = kpis(&[]);
+    assert_eq!(k["pe"], None);
+    near(k["roe"], 94.0 / ((57.0 + 62.0) / 2.0) * 100.0);
+}

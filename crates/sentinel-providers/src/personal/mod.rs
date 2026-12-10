@@ -34,6 +34,9 @@ pub fn bundled_personal_manifests() -> Result<Vec<ProviderManifest>, ProviderErr
         .collect()
 }
 
+/// `false` in a distributed build: personal-use sources can never be enabled there.
+pub const PERSONAL_USE_ALLOWED: bool = !cfg!(feature = "distributed");
+
 /// `false` in a `--features distributed` build, where no personal-use source may run.
 #[must_use]
 pub const fn personal_use_allowed() -> bool {

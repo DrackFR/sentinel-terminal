@@ -55,6 +55,7 @@ pub struct HostRuntimeBuilder {
     identity: Option<Arc<dyn HostIdentity>>,
     transport: Option<Arc<dyn HttpTransport>>,
     sources: HashMap<String, Arc<dyn OhlcvSource>>,
+    config_path: Option<PathBuf>,
 }
 
 impl HostRuntimeBuilder {
@@ -68,7 +69,16 @@ impl HostRuntimeBuilder {
             identity: None,
             transport: None,
             sources: HashMap::new(),
+            config_path: None,
         }
+    }
+
+    /// The `host.toml` path the `SET` panel writes (`app.settings`). Unset, the settings
+    /// are read-only.
+    #[must_use]
+    pub fn config_path(mut self, path: PathBuf) -> Self {
+        self.config_path = Some(path);
+        self
     }
 
     /// Test seam: the identity service.
@@ -344,6 +354,8 @@ impl HostRuntimeBuilder {
             Some(macro_gateway(crate::ingest::macro_sync::FRED_ALFRED)?),
             Arc::clone(&vault),
         ));
+        // Batch F: user state, settings, alerts (personal-use quotes) and the finder.
+        let utility_yahoo = market_yahoo.clone();
         // Equities batch C: the same personal-use connectors (one limiter each).
         let equity = Arc::new(crate::market::equity::EquityService::new(
             Arc::clone(&clock),
@@ -550,6 +562,19 @@ impl HostRuntimeBuilder {
             Arc::clone(&identity),
         ));
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let utility = Arc::new(crate::utility::UtilityService::new(
+            Arc::clone(&clock),
+            state.clone(),
+            Arc::clone(&identity),
+            utility_yahoo,
+            crate::utility::SettingsFacts {
+                personal_use_effective: self.config.personal_use_sources_enabled,
+                config_path: self.config_path.clone(),
+                data_root: self.storage.data_root.clone(),
+                profile: self.storage.profile().to_string(),
+            },
+        ));
+        utility.spawn_loop(shutdown_rx.clone());
         let ingest = Arc::new(Ingest::new(IngestParts {
             clock: Arc::clone(&clock),
             config: self.config.clone(),
@@ -595,6 +620,7 @@ impl HostRuntimeBuilder {
             fx,
             perp,
             all_quotes,
+            utility,
             prediction,
             events_svc,
             security_news,
@@ -679,6 +705,7 @@ pub struct HostInner {
     pub(crate) cb: Arc<crate::market::cb::CbService>,
     pub(crate) intraday: Arc<crate::market::intraday::IntradayService>,
     pub(crate) rates: Arc<crate::market::rates::RatesService>,
+    pub(crate) utility: Arc<crate::utility::UtilityService>,
     shutdown_tx: watch::Sender<bool>,
     parquet_root: PathBuf,
     #[cfg(sentinel_has_rosetta)]

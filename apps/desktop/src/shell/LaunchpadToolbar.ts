@@ -15,6 +15,8 @@ export interface ToolbarActions {
   openScreens(anchor: HTMLElement): void;
   addComponent(anchor: HTMLElement): void;
   openPageMenu(anchor: HTMLElement): void;
+  /** Saved workspaces kept by the data host (batch F); absent on the demo / mock path. */
+  openWorkspaces?(anchor: HTMLElement): void;
 }
 
 function tbtn(label: string | undefined, iconName: IconName | undefined, opts: { chevron?: boolean; className?: string; aria?: string } = {}): HTMLButtonElement {
@@ -201,6 +203,9 @@ export function buildLaunchpadControls(actions: ToolbarActions): { readonly el: 
   field.className = "ws-add";
   field.append(icon("plus", 10), document.createTextNode("Add component"));
   field.addEventListener("click", () => actions.addComponent(field));
+  const openWs = actions.openWorkspaces;
+  const workspaces = openWs !== undefined ? tbtn("Workspaces", undefined, { chevron: true }) : undefined;
+  if (workspaces !== undefined && openWs !== undefined) workspaces.addEventListener("click", () => openWs(workspaces));
   const folder = tbtn(undefined, "folder", { className: "icon", aria: "Saved screens" });
   folder.addEventListener("click", () => actions.openScreens(folder));
   const undo = tbtn(undefined, "undo", { className: "icon", aria: "Undo layout change" });
@@ -219,7 +224,7 @@ export function buildLaunchpadControls(actions: ToolbarActions): { readonly el: 
   const add = tbtn(undefined, "plus", { className: "icon", aria: "New page" });
   add.addEventListener("click", () => void ws.addPage());
   const sep = vsep();
-  row.append(save, screens, field, folder, sep, undo, redo, seg, desktop, add);
+  row.append(save, screens, ...(workspaces !== undefined ? [workspaces] : []), field, folder, sep, undo, redo, seg, desktop, add);
   let segKey = "";
   const refresh = (): void => {
     const tab = ws.activeTab;

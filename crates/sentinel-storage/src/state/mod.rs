@@ -27,6 +27,7 @@ const MIGRATIONS: &[(u32, &str)] = &[
         3,
         include_str!("../../migrations/0003_rosetta_entity_master.sql"),
     ),
+    (4, include_str!("../../migrations/0004_user_state.sql")),
 ];
 
 /// The version of the last migration this binary knows.
@@ -294,6 +295,95 @@ impl StateStore {
                         return Ok(changed);
                     }
                 }
+            })
+            .await
+    }
+
+    /// Upserts one user-state entry (`value_json` must be valid JSON; the table checks it).
+    ///
+    /// # Errors
+    ///
+    /// SQLite errors (including a `CHECK` failure for an out-of-range name or invalid JSON).
+    pub async fn put_user_state(
+        &self,
+        ns: &str,
+        key: &str,
+        value_json: &str,
+        updated_at: Timestamp,
+    ) -> Result<(), StorageError> {
+        let (ns, key, value_json) = (ns.to_owned(), key.to_owned(), value_json.to_owned());
+        let updated_at = updated_at.to_string();
+        self.connection
+            .run(move |db| {
+                db.execute(
+                    "INSERT INTO user_state (ns, key, value_json, updated_at) VALUES (?, ?, ?, ?)
+                 ON CONFLICT (ns, key) DO UPDATE SET value_json = excluded.value_json,
+                 updated_at = excluded.updated_at",
+                    params![ns, key, value_json, updated_at],
+                )?;
+                Ok(())
+            })
+            .await
+    }
+
+    /// One user-state entry (`None` when absent).
+    ///
+    /// # Errors
+    ///
+    /// SQLite errors.
+    pub async fn user_state(&self, ns: &str, key: &str) -> Result<Option<String>, StorageError> {
+        let (ns, key) = (ns.to_owned(), key.to_owned());
+        self.connection
+            .run(move |db| {
+                Ok(db
+                    .query_row(
+                        "SELECT value_json FROM user_state WHERE ns = ? AND key = ?",
+                        params![ns, key],
+                        |row| row.get(0),
+                    )
+                    .optional()?)
+            })
+            .await
+    }
+
+    /// Deletes one user-state entry; `true` when a row was removed.
+    ///
+    /// # Errors
+    ///
+    /// SQLite errors.
+    pub async fn delete_user_state(&self, ns: &str, key: &str) -> Result<bool, StorageError> {
+        let (ns, key) = (ns.to_owned(), key.to_owned());
+        self.connection
+            .run(move |db| {
+                Ok(db.execute(
+                    "DELETE FROM user_state WHERE ns = ? AND key = ?",
+                    params![ns, key],
+                )? > 0)
+            })
+            .await
+    }
+
+    /// Every entry of a namespace as `(key, value_json, updated_at)`, ordered by key.
+    ///
+    /// # Errors
+    ///
+    /// SQLite errors.
+    pub async fn list_user_state(
+        &self,
+        ns: &str,
+    ) -> Result<Vec<(String, String, String)>, StorageError> {
+        let ns = ns.to_owned();
+        self.connection
+            .run(move |db| {
+                let mut stmt = db.prepare(
+                    "SELECT key, value_json, updated_at FROM user_state WHERE ns = ? ORDER BY key",
+                )?;
+                let rows = stmt
+                    .query_map(params![ns], |row| {
+                        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                    })?
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(rows)
             })
             .await
     }

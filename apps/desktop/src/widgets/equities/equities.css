@@ -44,6 +44,15 @@
   max-height: 360px;
 }
 
+/* A long table scrolls inside its block instead of spilling over what follows. */
+.eq-block .ui-table__body {
+  overflow: auto;
+}
+
+.eq .eq-view > * {
+  flex-shrink: 0;
+}
+
 .eq-note {
   color: var(--text-faint);
   font-size: 11px;
@@ -52,4 +61,34 @@
 .eq-eqs .mon-content > .ui-table {
   flex: 1 1 auto;
   min-height: 0;
+}
+
+/* Batch H. */
+.eq .eq-est {
+  font-style: italic;
+}
+
+.eq .eq-upcoming {
+  color: var(--text-strong);
+}
+
+.eq-gics .eq-sector {
+  color: var(--text-strong);
+}
+
+.eq-gics .eq-industry {
+  padding-left: var(--space-4);
+}
+
+.eq-gics .mon-content > .ui-table {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.eq .is-missing {
+  color: var(--text-faint);
+}
+
+.eq .is-derived {
+  font-style: italic;
 }

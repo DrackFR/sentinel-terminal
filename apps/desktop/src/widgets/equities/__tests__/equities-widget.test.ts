@@ -73,9 +73,9 @@ afterEach(() => {
 });
 
 describe("registrations", () => {
-  it("registers every batch-C code with its catalog aliases", () => {
+  it("registers every batch-C and batch-H code with its catalog aliases", () => {
     const codes = WIDGET_REGISTRATIONS.flatMap((r) => r.codes);
-    expect(codes).toEqual(["ANR", "EE", "EEG", "ERN", "DVD", "DIV", "HDS", "OWN", "SI", "EQS"]);
+    expect(codes).toEqual(["ANR", "EE", "EEG", "ERN", "DVD", "DIV", "HDS", "OWN", "SI", "EQS", "CF", "RA", "KPI", "STAT", "EM", "EVT", "GICS"]);
     expect(WIDGET_REGISTRATIONS.every((r) => r.freshnessMode === "eod")).toBe(true);
   });
 });

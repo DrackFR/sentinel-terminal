@@ -557,3 +557,165 @@ export function decodeScreen(buffer: ArrayBuffer): { status: EqStatus; rows: Scr
   }
   return { status: decodeStatus(metadata), rows: out };
 }
+
+// ---- batch H: EM, EVT, GICS ------------------------------------------------------------------------------
+
+export const DATASET_MODEL = "eq.model";
+export const DATASET_EVENTS = "eq.events";
+export const DATASET_SECTORS = "eq.sectors";
+
+/** One column of the earnings model: a reported period or a consensus estimate. */
+export interface ModelRow {
+  readonly period: string;
+  readonly kind: "quarter" | "year";
+  readonly status: "reported" | "estimate";
+  /** The source's period code of an estimate (`0q`, `+1y`). */
+  readonly code: string | null;
+  readonly endDate: string | null;
+  readonly epsActual: number | null;
+  readonly epsEstimate: number | null;
+  readonly epsLow: number | null;
+  readonly epsHigh: number | null;
+  /** Fraction. */
+  readonly surprisePct: number | null;
+  readonly revenueActual: number | null;
+  readonly earningsActual: number | null;
+  readonly revenueEstimate: number | null;
+  readonly revenueLow: number | null;
+  readonly revenueHigh: number | null;
+  /** Fraction. */
+  readonly epsGrowth: number | null;
+  /** Fraction. */
+  readonly revenueGrowth: number | null;
+  readonly analysts: number | null;
+  readonly eps30dAgo: number | null;
+}
+
+export function decodeModel(buffer: ArrayBuffer): { status: EqStatus; model: ModelRow[] } {
+  const { rows, metadata } = decodeTable(buffer);
+  return {
+    status: decodeStatus(metadata),
+    model: rows.map((r) => ({
+      period: str(r["period"]) ?? "",
+      kind: r["kind"] === "year" ? "year" : "quarter",
+      status: r["status"] === "estimate" ? "estimate" : "reported",
+      code: str(r["code"]),
+      endDate: str(r["end_date"]),
+      epsActual: num(r["eps_actual"]),
+      epsEstimate: num(r["eps_estimate"]),
+      epsLow: num(r["eps_low"]),
+      epsHigh: num(r["eps_high"]),
+      surprisePct: num(r["surprise_pct"]),
+      revenueActual: num(r["revenue_actual"]),
+      earningsActual: num(r["earnings_actual"]),
+      revenueEstimate: num(r["revenue_estimate"]),
+      revenueLow: num(r["revenue_low"]),
+      revenueHigh: num(r["revenue_high"]),
+      epsGrowth: num(r["eps_growth"]),
+      revenueGrowth: num(r["revenue_growth"]),
+      analysts: num(r["analysts"]),
+      eps30dAgo: num(r["eps_30d_ago"]),
+    })),
+  };
+}
+
+/** One corporate event: a dated source event (personal use) or a stored filing. */
+export interface CorpEvent {
+  readonly date: string;
+  readonly endDate: string | null;
+  /** `earnings`, `ex_dividend`, `dividend_pay`, `dividend`, `split` or `filing`. */
+  readonly kind: string;
+  readonly title: string;
+  readonly value: number | null;
+  readonly estimated: boolean;
+  readonly source: string | null;
+  readonly personalUse: boolean;
+  readonly knownAt: string | null;
+  readonly detail: string | null;
+}
+
+export function decodeEvents(buffer: ArrayBuffer): { status: EqStatus; events: CorpEvent[]; filings: number } {
+  const { rows, metadata } = decodeTable(buffer);
+  let filings = 0;
+  try {
+    const v: unknown = JSON.parse(metadata.get(STATUS_KEY) ?? "{}");
+    if (typeof v === "object" && v !== null) filings = jNum((v as Json)["filings"]) ?? 0;
+  } catch {
+    filings = 0;
+  }
+  return {
+    status: decodeStatus(metadata),
+    filings,
+    events: rows
+      .map((r) => ({
+        date: str(r["date"]) ?? "",
+        endDate: str(r["end_date"]),
+        kind: str(r["kind"]) ?? "",
+        title: str(r["title"]) ?? "",
+        value: num(r["value"]),
+        estimated: r["estimated"] === true,
+        source: str(r["source"]),
+        personalUse: r["personal_use"] === true,
+        knownAt: str(r["known_at"]),
+        detail: str(r["detail"]),
+      }))
+      .filter((e) => e.date !== ""),
+  };
+}
+
+/** A sector (industry null) or one of its industries, in the screener's own taxonomy. */
+export interface SectorGroup {
+  readonly sector: string;
+  readonly industry: string | null;
+  readonly members: number;
+  readonly mcapUsd: number | null;
+  readonly chgPct: number | null;
+  readonly perfYtdPct: number | null;
+  readonly peMedian: number | null;
+  readonly leaders: string;
+}
+
+export interface SectorTree {
+  readonly status: EqStatus;
+  readonly groups: SectorGroup[];
+  readonly focusSector: string | null;
+  readonly focusIndustry: string | null;
+}
+
+export function decodeSectors(buffer: ArrayBuffer): SectorTree {
+  const { rows, metadata } = decodeTable(buffer);
+  let j: Json = {};
+  try {
+    const v: unknown = JSON.parse(metadata.get(STATUS_KEY) ?? "{}");
+    if (typeof v === "object" && v !== null) j = v as Json;
+  } catch {
+    j = {};
+  }
+  return {
+    status: decodeStatus(metadata),
+    focusSector: jStr(j["focus_sector"]),
+    focusIndustry: jStr(j["focus_industry"]),
+    groups: rows
+      .filter((r) => str(r["sector"]) !== null)
+      .map((r) => ({
+        sector: str(r["sector"]) ?? "",
+        industry: str(r["industry"]),
+        members: num(r["members"]) ?? 0,
+        mcapUsd: num(r["mcap_usd"]),
+        chgPct: num(r["chg_pct"]),
+        perfYtdPct: num(r["perf_ytd_pct"]),
+        peMedian: num(r["pe_median"]),
+        leaders: str(r["leaders"]) ?? "",
+      })),
+  };
+}
+
+export function querySectors(hub: DataHubClient, market: "US" | "BR", focus: string | null, nowMs: number): Promise<ArrayBuffer> {
+  return hub.queryArrowBatch({
+    kind: "dataset",
+    dataset: DATASET_SECTORS,
+    key: `GICS.${market}`,
+    params: focus === null ? {} : { focus },
+    asOfUtc: new Date(nowMs).toISOString(),
+  });
+}

@@ -86,6 +86,8 @@ export class WorkspaceModel {
   private readonly restoredListeners = new Set<RestoredPagesListener>();
   private readonly layoutSubs = new Map<string, () => void>();
   private seq = 0;
+  /** Tabs being built by replaceAll (their ids count as used). */
+  private pendingTabs: TabModel[] = [];
   private saveTimer: ReturnType<typeof setTimeout> | undefined;
   private destroyed = false;
   /** Rects repaired while loading (logged once). */
@@ -197,7 +199,7 @@ export class WorkspaceModel {
 
   private usedIds(): Set<string> {
     const ids = new Set<string>();
-    for (const t of this.tabList) {
+    for (const t of [...this.tabList, ...this.pendingTabs]) {
       ids.add(t.id);
       for (const p of t.pages) ids.add(p.id);
     }
@@ -495,6 +497,33 @@ export class WorkspaceModel {
       this.clockZone = zone;
       this.changed();
     }
+  }
+
+  /**
+   * WS (batch F): replaces every tab with a saved workspace's tabs. The new tabs are built while
+   * the old ones still hold their ids, so every page id is fresh and the shell drops the old views.
+   * Screens, recents, pins and the clock zone stay. False when the saved workspace has no tab.
+   */
+  replaceAll(ws: PersistedWorkspaceV1): boolean {
+    const wanted = ws.tabs.slice(0, MAX_TABS);
+    if (wanted.length === 0) return false;
+    const built: TabModel[] = [];
+    try {
+      for (const t of wanted) {
+        const tab = this.buildTab(t);
+        built.push(tab);
+        this.pendingTabs.push(tab);
+      }
+    } finally {
+      this.pendingTabs = [];
+    }
+    for (const t of this.tabList) for (const p of t.pages) this.unwatch(p);
+    this.tabList = built;
+    const idx = Math.max(0, wanted.findIndex((t) => t.id === ws.activeTabId));
+    this.activeId = (built[idx] ?? (built[0] as TabModel)).id;
+    this.changed();
+    this.restored(built.flatMap((t) => t.pages));
+    return true;
   }
 
   // --- persistence --------------------------------------------------------

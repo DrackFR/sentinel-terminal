@@ -267,7 +267,15 @@ pub fn run(args: Vec<OsString>) -> i32 {
     };
     let grace = Duration::from_millis(u64::from(config.shutdown_grace_ms));
     let code = runtime.block_on(async move {
-        let host = match HostRuntimeBuilder::new(storage, config).build().await {
+        let config_path = args
+            .config
+            .clone()
+            .unwrap_or_else(|| args.data_root.join("host").join("host.toml"));
+        let host = match HostRuntimeBuilder::new(storage, config)
+            .config_path(config_path)
+            .build()
+            .await
+        {
             Ok(host) => host,
             Err(err) => return fail(&err),
         };

@@ -21,6 +21,7 @@ pub mod market;
 #[cfg(sentinel_has_rosetta)]
 pub mod rosetta_host;
 pub mod runtime;
+pub mod utility;
 pub mod vault;
 
 pub use runtime::{Host, HostHandle, HostRuntimeBuilder};

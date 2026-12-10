@@ -52,6 +52,7 @@ export const SERVED_DATASETS: ReadonlySet<string> = new Set(["ref.profile", "ref
   "cb.metrics", "cb.decisions", "cb.calendar", "cb.forecasts", "rates.curves",
   "opt.chain", "opt.overview", "fx.snapshot", "perp.book", "perp.trades", "perp.funding", "perp.context", "allq.quotes",
   "eq.analyst", "eq.estimates", "eq.earnings", "eq.dividends", "eq.holders", "eq.short", "eq.screen",
+  "eq.model", "eq.events", "eq.sectors", "cf.filings", "cf.view", "ra.ratios", "kpi.summary", "stat.returns",
   "pred.markets", "pred.book", "pred.history", "news.security", "ipo.calendar", "halt.list", "trend.list",
 ]);
 
