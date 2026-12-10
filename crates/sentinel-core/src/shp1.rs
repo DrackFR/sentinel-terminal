@@ -39,6 +39,7 @@ use crate::macro_catalog::MacroRegion;
 pub use crate::breadth_wire::*;
 pub use crate::derivs_wire::*;
 pub use crate::events_wire::*;
+pub use crate::funds_wire::*;
 
 /// Role of an authenticated `SHP1` client (SPEC-0026 §4.3.4 `ClientRole` RBAC).
 ///
@@ -1260,6 +1261,8 @@ pub enum ControlOp {
     MarketEvents,
     /// `market.breadth` (parity batch J; Desktop only)
     MarketBreadth,
+    /// `market.funds` (parity batch L; Desktop only)
+    MarketFunds,
     /// `fields.catalog` (batch I; Desktop only)
     FieldsCatalog,
     /// `market.clock` (batch I; Desktop only)
@@ -1274,7 +1277,7 @@ pub enum ControlOp {
 
 impl ControlOp {
     /// Every op, in §4.3.4 table order with the M1 ops after their family.
-    pub const ALL: [Self; 51] = [
+    pub const ALL: [Self; 52] = [
         Self::HealthPing,
         Self::DataHubSubscribe,
         Self::DataHubUnsubscribe,
@@ -1321,6 +1324,7 @@ impl ControlOp {
         Self::NewsSecurity,
         Self::MarketEvents,
         Self::MarketBreadth,
+        Self::MarketFunds,
         Self::FieldsCatalog,
         Self::MarketClock,
         Self::SnapshotManage,
@@ -1378,6 +1382,7 @@ impl ControlOp {
             Self::NewsSecurity => OP_NEWS_SECURITY,
             Self::MarketEvents => OP_MARKET_EVENTS,
             Self::MarketBreadth => OP_MARKET_BREADTH,
+            Self::MarketFunds => OP_MARKET_FUNDS,
             Self::FieldsCatalog => crate::tools::OP_FIELDS_CATALOG,
             Self::MarketClock => crate::tools::OP_MARKET_CLOCK,
             Self::SnapshotManage => crate::tools::OP_SNAPSHOT_MANAGE,
@@ -1438,6 +1443,7 @@ impl ControlOp {
             | Self::NewsSecurity
             | Self::MarketEvents
             | Self::MarketBreadth
+            | Self::MarketFunds
             | Self::FieldsCatalog
             | Self::MarketClock
             | Self::SnapshotManage
@@ -6281,7 +6287,7 @@ mod m1_tests {
             assert_eq!(ControlOp::from_op(op.as_str()), Some(op));
             assert_eq!(op.to_string(), op.as_str());
         }
-        assert_eq!(seen.len(), 51);
+        assert_eq!(seen.len(), 52);
         assert_eq!(
             ControlOp::DataHubRequestSnapshot.as_str(),
             OP_DATAHUB_REQUEST_SNAPSHOT
@@ -6357,6 +6363,7 @@ mod m1_tests {
                 ControlOp::NewsSecurity,
                 ControlOp::MarketEvents,
                 ControlOp::MarketBreadth,
+                ControlOp::MarketFunds,
                 ControlOp::FieldsCatalog,
                 ControlOp::MarketClock,
                 ControlOp::SnapshotManage,
@@ -7323,6 +7330,7 @@ mod m1_tests {
                 "news.security",
                 "market.events",
                 "market.breadth",
+                "market.funds",
                 "fields.catalog",
                 "market.clock",
                 "snapshot.manage",

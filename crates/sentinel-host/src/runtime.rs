@@ -484,6 +484,28 @@ impl HostRuntimeBuilder {
             Arc::clone(&clock),
             market_yahoo.clone(),
         ));
+        // `market.funds` (parity batch L): brapi Pro under its registry limiter, CVM Dados
+        // Abertos under its registry row, B3's keyless index portfolio on a polite bucket.
+        let funds = Arc::new(crate::market::funds::FundsService::new(
+            Arc::clone(&clock),
+            crate::market::funds::FundsSources {
+                brapi: Some(registry_gateway("brapi")?),
+                brapi_base: None,
+                b3: Some(
+                    sentinel_providers::official::b3_index::B3IndexPortfolio::new(
+                        Arc::new(sentinel_providers::HttpGateway::with_transport(
+                            Arc::clone(&transport),
+                            sentinel_providers::RateLimiter::token_bucket(2, 0.2)
+                                .map_err(|_| HostError::Internal("b3 limiter"))?,
+                        )),
+                        sentinel_providers::official::b3_index::B3_PORTFOLIO_DAY,
+                    ),
+                ),
+                cvm: Some(registry_gateway("cvm_dados_abertos")?),
+                cvm_base: None,
+            },
+            Arc::clone(&vault),
+        ));
         let all_quotes = Arc::new(crate::market::allq::AllQuotesService::new(
             Arc::clone(&clock),
             Some(sentinel_providers::stream::perps::rest::BinanceRest::new(
@@ -640,6 +662,7 @@ impl HostRuntimeBuilder {
             tools,
             prediction,
             events_svc,
+            funds,
             security_news,
             shutdown_tx,
             parquet_root: self.storage.parquet_root.clone(),
@@ -718,6 +741,7 @@ pub struct HostInner {
     pub(crate) all_quotes: Arc<crate::market::allq::AllQuotesService>,
     pub(crate) prediction: Arc<crate::market::prediction::PredictionService>,
     pub(crate) events_svc: Arc<crate::market::events::EventsService>,
+    pub(crate) funds: Arc<crate::market::funds::FundsService>,
     pub(crate) security_news: Arc<crate::market::news_security::SecurityNewsService>,
     pub(crate) news: Arc<crate::market::news::NewsService>,
     pub(crate) cb: Arc<crate::market::cb::CbService>,

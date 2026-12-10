@@ -62,6 +62,7 @@ pub mod error;
 pub mod events_wire;
 pub mod freshness;
 pub mod fundamentals;
+pub mod funds_wire;
 pub mod kpi;
 pub mod macro_catalog;
 pub mod news;
