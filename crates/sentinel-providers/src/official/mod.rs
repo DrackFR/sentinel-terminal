@@ -2,6 +2,7 @@
 
 pub mod b3_cotahist;
 pub mod bcb;
+pub mod brasilapi;
 pub mod clock;
 pub(crate) mod common;
 pub mod fred_alfred;

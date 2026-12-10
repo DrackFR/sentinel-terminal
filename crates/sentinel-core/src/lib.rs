@@ -52,6 +52,7 @@ pub mod calendar;
 pub mod charts;
 pub mod command_status;
 pub mod commands;
+pub mod company_wire;
 pub mod corporate_actions;
 pub mod datahub;
 pub mod derivs_wire;

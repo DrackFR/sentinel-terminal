@@ -56,6 +56,8 @@
 //! * **D1:** callers register `Figi -> vendor symbol` pairs (from the identity graph);
 //!   the response symbol is resolved back through the [`EntityResolver`] and must match.
 
+pub mod v2;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
