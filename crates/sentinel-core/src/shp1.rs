@@ -1291,11 +1291,19 @@ pub enum ControlOp {
     McpRead,
     /// `mcp.manage` (parity batch X; Desktop only)
     McpManage,
+    /// `squant.query.run` (SQuant SQ-2; Desktop only)
+    SquantQueryRun,
+    /// `squant.query.validate` (SQuant SQ-2; Desktop only)
+    SquantQueryValidate,
+    /// `squant.catalog.fields` (SQuant SQ-2; Desktop only)
+    SquantCatalogFields,
+    /// `squant.catalog.functions` (SQuant SQ-2; Desktop only)
+    SquantCatalogFunctions,
 }
 
 impl ControlOp {
     /// Every op, in §4.3.4 table order with the M1 ops after their family.
-    pub const ALL: [Self; 59] = [
+    pub const ALL: [Self; 63] = [
         Self::HealthPing,
         Self::DataHubSubscribe,
         Self::DataHubUnsubscribe,
@@ -1355,6 +1363,10 @@ impl ControlOp {
         Self::AiAsk,
         Self::McpRead,
         Self::McpManage,
+        Self::SquantQueryRun,
+        Self::SquantQueryValidate,
+        Self::SquantCatalogFields,
+        Self::SquantCatalogFunctions,
     ];
 
     /// The op string (`"health.ping"`, ...).
@@ -1420,6 +1432,10 @@ impl ControlOp {
             Self::AiAsk => crate::research_wire::OP_AI_ASK,
             Self::McpRead => crate::mcp_wire::OP_MCP_READ,
             Self::McpManage => crate::mcp_wire::OP_MCP_MANAGE,
+            Self::SquantQueryRun => crate::squant_wire::OP_SQUANT_QUERY_RUN,
+            Self::SquantQueryValidate => crate::squant_wire::OP_SQUANT_QUERY_VALIDATE,
+            Self::SquantCatalogFields => crate::squant_wire::OP_SQUANT_CATALOG_FIELDS,
+            Self::SquantCatalogFunctions => crate::squant_wire::OP_SQUANT_CATALOG_FUNCTIONS,
         }
     }
 
@@ -1487,7 +1503,11 @@ impl ControlOp {
             | Self::PortfolioWrite
             | Self::PortfolioBoard
             | Self::AiAsk
-            | Self::McpManage => {
+            | Self::McpManage
+            | Self::SquantQueryRun
+            | Self::SquantQueryValidate
+            | Self::SquantCatalogFields
+            | Self::SquantCatalogFunctions => {
                 matches!(role, ClientRole::Desktop)
             }
             Self::DataHubSubscribe
@@ -6326,7 +6346,7 @@ mod m1_tests {
             assert_eq!(ControlOp::from_op(op.as_str()), Some(op));
             assert_eq!(op.to_string(), op.as_str());
         }
-        assert_eq!(seen.len(), 59);
+        assert_eq!(seen.len(), 63);
         assert_eq!(
             ControlOp::DataHubRequestSnapshot.as_str(),
             OP_DATAHUB_REQUEST_SNAPSHOT
@@ -6415,7 +6435,11 @@ mod m1_tests {
                 ControlOp::PortfolioBoard,
                 ControlOp::AiAsk,
                 ControlOp::McpRead,
-                ControlOp::McpManage
+                ControlOp::McpManage,
+                ControlOp::SquantQueryRun,
+                ControlOp::SquantQueryValidate,
+                ControlOp::SquantCatalogFields,
+                ControlOp::SquantCatalogFunctions
             ]
         );
         for role in ClientRole::ALL {

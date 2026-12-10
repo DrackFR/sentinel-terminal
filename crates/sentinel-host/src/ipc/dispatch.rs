@@ -16,6 +16,7 @@ use sentinel_core::shp1::{
     RATE_LIMITED, STORAGE, VAULT_LOCKED,
 };
 use sentinel_core::shp1::{AllQuotesReq, FxSnapshotReq, OptionChainReq, PerpDetailReq};
+use sentinel_core::squant_wire::SqqQueryReq;
 use sentinel_core::ProviderId;
 use sentinel_providers::OptInGrant;
 use sentinel_storage::{SecretBytes, SecretString};
@@ -626,6 +627,33 @@ pub(crate) async fn dispatch_json(host: &HostInner, role: ClientRole, json: &str
             sentinel_core::shp1::INVALID_ARGUMENT,
             "company data is not compiled in",
         ),
+        ControlOp::SquantQueryRun | ControlOp::SquantQueryValidate => {
+            match payload::<SqqQueryReq>(json) {
+                Ok(req) => {
+                    if req.validate().is_err() {
+                        return err(INVALID_ARGUMENT, "invalid squant query request");
+                    }
+                    if op == ControlOp::SquantQueryRun {
+                        ok(op, &host.squant.run(host, &req).await)
+                    } else {
+                        ok(op, &host.squant.validate(&req, host.clock.now()).await)
+                    }
+                }
+                Err(reply) => reply,
+            }
+        }
+        ControlOp::SquantCatalogFields | ControlOp::SquantCatalogFunctions => {
+            match payload::<EmptyDto>(json) {
+                Ok(_) => ok(
+                    op,
+                    &host
+                        .squant
+                        .catalog(op == ControlOp::SquantCatalogFunctions)
+                        .await,
+                ),
+                Err(reply) => reply,
+            }
+        }
         ControlOp::PortfolioWrite => {
             match payload::<sentinel_core::shp1::PortfolioWriteReq>(json) {
                 Ok(req) => match host.portfolio.write(req).await {

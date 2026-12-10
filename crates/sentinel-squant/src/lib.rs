@@ -13,6 +13,7 @@ pub const CRATE_ID: &str = "sentinel-squant";
 pub const UPSTREAM: &str = sentinel_core::CRATE_ID;
 
 pub mod catalog;
+pub mod exec;
 pub mod query;
 
 #[cfg(test)]

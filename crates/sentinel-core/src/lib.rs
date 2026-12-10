@@ -84,6 +84,7 @@ pub mod research_wire;
 pub mod returns;
 pub mod rosetta;
 pub mod shp1;
+pub mod squant_wire;
 pub mod tools;
 pub mod utility;
 pub mod valuation;

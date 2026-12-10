@@ -26,6 +26,7 @@ pub mod research;
 #[cfg(sentinel_has_rosetta)]
 pub mod rosetta_host;
 pub mod runtime;
+pub mod squant;
 pub mod tools;
 pub mod utility;
 pub mod vault;

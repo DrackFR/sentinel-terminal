@@ -8,7 +8,8 @@ publish.workspace = true
 build = "build.rs"
 
 # Rule S1 (ADR-0001, SPEC-0026 §0.4): links sentinel-core, sentinel-storage,
-# sentinel-providers and (parity batch W, `ai.ask`) sentinel-llm's chat client. No direct HTTP client or server,
+# sentinel-providers, (parity batch W, `ai.ask`) sentinel-llm's chat client and (SQuant
+# SQ-2, `squant.query.*`) the pure sentinel-squant compiler. No direct HTTP client or server,
 # WebSocket client, DB driver, UI crate or chrono (HOST_CARGO_TOML_CLEAN_OK).
 # No workspace crate may depend on sentinel-host.
 [dependencies]
@@ -16,9 +17,12 @@ sentinel-core.workspace = true
 sentinel-storage.workspace = true
 sentinel-providers.workspace = true
 sentinel-llm.workspace = true
+sentinel-squant.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 arrow-array = "60.2.0"
+arrow-ipc = "60.2.0"
+arrow-schema = "60.2.0"
 getrandom = "0.4.3"
 hmac = "0.13"
 jiff = { version = "1.1", default-features = false, features = ["std", "serde", "tzdb-bundle-always"] }
@@ -32,6 +36,7 @@ tracing-subscriber = { version = "0.3.23", default-features = false, features = 
 zeroize = "1.9"
 
 [dev-dependencies]
+parquet = { version = "60.2.0", default-features = false, features = ["arrow"] }
 tempfile = "3.27.0"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time", "test-util"] }

@@ -923,6 +923,7 @@ impl HostRuntimeBuilder {
             Arc::clone(&clock),
             &self.storage.data_root,
         ));
+        let squant = Arc::new(crate::squant::SqqService::new(&self.storage.parquet_root));
         let inner = Arc::new(HostInner {
             config: self.config,
             clock,
@@ -952,6 +953,7 @@ impl HostRuntimeBuilder {
             utility,
             tools,
             mcp,
+            squant,
             prediction,
             events_svc,
             funds,
@@ -1052,6 +1054,7 @@ pub struct HostInner {
     pub(crate) utility: Arc<crate::utility::UtilityService>,
     pub(crate) tools: Arc<crate::tools::ToolsService>,
     pub(crate) mcp: Arc<crate::mcp::McpBridge>,
+    pub(crate) squant: Arc<crate::squant::SqqService>,
     shutdown_tx: watch::Sender<bool>,
     parquet_root: PathBuf,
     #[cfg(sentinel_has_rosetta)]

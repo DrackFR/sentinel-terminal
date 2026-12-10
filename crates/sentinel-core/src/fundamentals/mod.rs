@@ -23,6 +23,7 @@ pub mod arrow;
 pub mod lines;
 pub mod period;
 pub mod snapshot;
+pub mod sqq;
 pub mod statement;
 pub mod version;
 

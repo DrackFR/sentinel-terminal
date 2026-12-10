@@ -3,6 +3,7 @@
 mod econ_calendar;
 mod fundamentals;
 mod partitions;
+pub mod sqq;
 mod writer;
 
 use std::path::PathBuf;

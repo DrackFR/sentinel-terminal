@@ -4412,13 +4412,17 @@ name = "sentinel-host"
 version = "0.1.0"
 dependencies = [
  "arrow-array",
+ "arrow-ipc",
+ "arrow-schema",
  "getrandom 0.4.4",
  "hmac",
  "jiff 1.1.0",
  "memory-stats",
+ "parquet",
  "sentinel-core",
  "sentinel-llm",
  "sentinel-providers",
+ "sentinel-squant",
  "sentinel-storage",
  "serde",
  "serde_json",
