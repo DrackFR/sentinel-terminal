@@ -831,7 +831,11 @@ pub struct Trend;
 )]
 pub struct Ecal;
 
-#[sentinel_cmd(code = "TRAN", domain = "NewsEventsPredictions", status = "Planned")]
+#[sentinel_cmd(
+    code = "TRAN",
+    domain = "NewsEventsPredictions",
+    status = "Implemented"
+)]
 pub struct Tran;
 
 #[sentinel_cmd(code = "IPO", domain = "NewsEventsPredictions", status = "Implemented")]

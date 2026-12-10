@@ -1,15 +1,18 @@
 //! PersonalBB parity batch V through the real host path (`market.board`): the pricers
 //! `YASQ`, `CDSW` and `SWPM` on the B3 pré curve, the FRED Treasury curve or a flat
-//! rate, and the Rule D3 `as_of` cutoff. Synthetic payloads only (fictitious figures,
+//! rate, the `TRAN` transcript filings of CVM IPE, and the Rule D3 `as_of` cutoff. Synthetic payloads only (fictitious figures,
 //! never real vendor captures), served by a URL-routing fake transport.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod common;
+#[path = "cvm_fixtures/mod.rs"]
+mod cvm_fixtures;
 
 use std::io::Write;
 use std::sync::{Arc, Mutex};
 
 use common::*;
+use cvm_fixtures::{alfa, fca_zip, win1252, zip, ON, PN};
 use sentinel_core::shp1::ClientRole;
 use sentinel_providers::http::{BoxFuture, GatewayRequest, HttpTransport, RawResponse};
 use sentinel_providers::ProviderError;
@@ -55,6 +58,7 @@ impl HttpTransport for Router {
             "api.stlouisfed.org" if path.ends_with("/fred/series/observations") => {
                 fred(&query("series_id").unwrap_or_default())
             }
+            "dados.cvm.gov.br" => cvm(&path),
             _ => Vec::new(),
         };
         Box::pin(async move {
@@ -127,6 +131,62 @@ fn fred(series: &str) -> Vec<u8> {
         &json!({ "count": obs.len(), "offset": 0, "limit": 100_000, "observations": obs }),
     )
     .unwrap()
+}
+
+const IPE_HEADER: &str = "CNPJ_Companhia;Nome_Companhia;Codigo_CVM;Data_Referencia;Categoria;Tipo;Especie;Assunto;Data_Entrega;Tipo_Apresentacao;Protocolo_Entrega;Versao;Link_Download\r\n";
+
+/// ALFA's IPE of 2026: a transcript, a call presentation, a call invitation, an
+/// unrelated filing and a transcript delivered after `NOW` (never shown).
+fn ipe_2026() -> Vec<u8> {
+    let row = |tipo: &str, assunto: &str, day: &str, proto: &str| {
+        format!(
+            "90.000.000/0001-84;SINTETICA ALFA S.A.;99901;{day};Comunicado ao Mercado;{tipo};;{assunto};{day};AP - Apresentação;{proto};1;https://synthetic.example/ipe/{proto}\r\n"
+        )
+    };
+    let analysts = "Apresentações a analistas/agentes do mercado";
+    let mut csv = IPE_HEADER.to_owned();
+    csv.push_str(&row(
+        "Outros Comunicados",
+        "Transcrição da teleconferência do 3T26",
+        "2026-11-12",
+        "T1",
+    ));
+    csv.push_str(&row(
+        analysts,
+        "Teleconferência de resultados 3T26",
+        "2026-11-11",
+        "T2",
+    ));
+    csv.push_str(&row(
+        analysts,
+        "Convite para a teleconferência do 3T26",
+        "2026-10-30",
+        "T3",
+    ));
+    csv.push_str(&row(
+        "Outros Comunicados",
+        "Aquisição de ativos sintéticos",
+        "2026-09-01",
+        "T4",
+    ));
+    csv.push_str(&row(
+        "Outros Comunicados",
+        "Transcript of the investor day",
+        "2026-12-11",
+        "T5",
+    ));
+    zip(&[("ipe_cia_aberta_2026.csv".to_owned(), win1252(&csv))])
+}
+
+fn cvm(path: &str) -> Vec<u8> {
+    match path {
+        "/dados/CIA_ABERTA/DOC/FCA/DADOS/fca_cia_aberta_2026.zip" => fca_zip(
+            2026,
+            &[alfa("2026-04-17", vec![(ON, "PETR3"), (PN, "PETR4")])],
+        ),
+        "/dados/CIA_ABERTA/DOC/IPE/DADOS/ipe_cia_aberta_2026.zip" => ipe_2026(),
+        _ => Vec::new(),
+    }
 }
 
 // --------------------------------------------------------------------- host helpers
@@ -331,4 +391,27 @@ async fn cmd_swpm_di_pre_par_and_sofr_ois_cash_flows() {
         )
         .await;
     assert!(bad.is_err());
+}
+
+// -------------------------------------------------------------------------- TRAN
+
+#[tokio::test(start_paused = true)]
+async fn cmd_tran_ipe_transcripts_and_call_filings() {
+    let router = Arc::new(Router::default());
+    let t = boot(&router).await;
+    let resp = get(&t, "tran", "PETR4", json!({})).await;
+    assert_eq!(resp["source"]["source"], "cvm_ipe");
+    assert_eq!(resp["notes"]["filings"], "2", "{resp}");
+    assert_eq!(resp["notes"]["explicit"], "1");
+    assert_eq!(
+        *col(&resp, "filings", "match"),
+        vec![json!("explicit"), json!("call")]
+    );
+    assert_eq!(
+        col(&resp, "filings", "link")[0],
+        "https://synthetic.example/ipe/T1"
+    );
+    let early = call(&t, board("tran", "PETR4", json!({}), BEFORE)).await;
+    assert_eq!(early["source"]["reason"], "NOT_KNOWN_AS_OF");
+    assert!(router.count("ipe_cia_aberta_2026") >= 1);
 }

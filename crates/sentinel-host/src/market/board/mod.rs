@@ -172,6 +172,8 @@ impl BoardService {
             "yasq" => self.yasq_board(&req, as_of).await,
             "cdsw" => self.cdsw_board(&req, as_of).await,
             "swpm" => self.swpm_board(&req, as_of).await,
+            #[cfg(sentinel_has_global)]
+            "tran" => self.tran_board(&req, as_of).await,
             _ => Err((INVALID_ARGUMENT, "unsupported board")),
         }
     }
