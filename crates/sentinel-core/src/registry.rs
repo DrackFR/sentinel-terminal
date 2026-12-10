@@ -543,31 +543,67 @@ pub struct Memb;
 )]
 pub struct Crowd;
 
-#[sentinel_cmd(code = "SWAP", domain = "MarketSurveillanceMacro", status = "Planned")]
+#[sentinel_cmd(
+    code = "SWAP",
+    domain = "MarketSurveillanceMacro",
+    status = "Implemented"
+)]
 pub struct Swap;
 
-#[sentinel_cmd(code = "BOND", domain = "MarketSurveillanceMacro", status = "Planned")]
+#[sentinel_cmd(
+    code = "BOND",
+    domain = "MarketSurveillanceMacro",
+    status = "Implemented"
+)]
 pub struct Bond;
 
-#[sentinel_cmd(code = "TD", domain = "MarketSurveillanceMacro", status = "Planned")]
+#[sentinel_cmd(
+    code = "TD",
+    domain = "MarketSurveillanceMacro",
+    status = "Implemented"
+)]
 pub struct Td;
 
-#[sentinel_cmd(code = "DEB", domain = "MarketSurveillanceMacro", status = "Planned")]
+#[sentinel_cmd(
+    code = "DEB",
+    domain = "MarketSurveillanceMacro",
+    status = "Implemented"
+)]
 pub struct Deb;
 
-#[sentinel_cmd(code = "AUCT", domain = "MarketSurveillanceMacro", status = "Planned")]
+#[sentinel_cmd(
+    code = "AUCT",
+    domain = "MarketSurveillanceMacro",
+    status = "Implemented"
+)]
 pub struct Auct;
 
-#[sentinel_cmd(code = "CRED", domain = "MarketSurveillanceMacro", status = "Planned")]
+#[sentinel_cmd(
+    code = "CRED",
+    domain = "MarketSurveillanceMacro",
+    status = "Implemented"
+)]
 pub struct Cred;
 
-#[sentinel_cmd(code = "CRPR", domain = "MarketSurveillanceMacro", status = "Planned")]
+#[sentinel_cmd(
+    code = "CRPR",
+    domain = "MarketSurveillanceMacro",
+    status = "Implemented"
+)]
 pub struct Crpr;
 
-#[sentinel_cmd(code = "TERMP", domain = "MarketSurveillanceMacro", status = "Planned")]
+#[sentinel_cmd(
+    code = "TERMP",
+    domain = "MarketSurveillanceMacro",
+    status = "Implemented"
+)]
 pub struct Termp;
 
-#[sentinel_cmd(code = "TRACE", domain = "MarketSurveillanceMacro", status = "Planned")]
+#[sentinel_cmd(
+    code = "TRACE",
+    domain = "MarketSurveillanceMacro",
+    status = "Implemented"
+)]
 pub struct Trace;
 
 #[sentinel_cmd(code = "LIQ", domain = "MarketSurveillanceMacro", status = "Planned")]

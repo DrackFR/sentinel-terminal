@@ -212,6 +212,33 @@ describe("GC", () => {
     expect(cells()).toEqual([]);
   });
 
+  it("BR adds the B3 swap pré / real / breakeven curves of board.swap CURVE (batch S)", async () => {
+    const swap = encodeTable(
+      [
+        { name: "dc", type: "f64", values: [30, 360] },
+        { name: "du", type: "f64", values: [21, 250] },
+        { name: "years", type: "f64", values: [21 / 252, 250 / 252] },
+        { name: "pre", type: "f64", values: [14, 13.5] },
+        { name: "real", type: "f64", values: [null, 7] },
+        { name: "bei", type: "f64", values: [null, 6.074766] },
+      ],
+      {
+        "sentinel.status": JSON.stringify({ state: "live", reason: null, source: "b3_swap", personal_use: false, known_at_ms: Date.UTC(2026, 11, 10, 15), refreshing: false, notes: { session: "2026-12-10" }, tables: ["curve"], table: "curve" }),
+      },
+    );
+    const hub = hubOf((q) =>
+      q.kind === "dataset" && q.dataset === "board.swap" ? swap : ratesBuffer("GC.BR", [{ id: "latest", label: "Latest", state: "unavailable", reason: "NO_SOURCE", points: [] }]),
+    );
+    mount(ctxOf(hub, "GC", { modifier: "BR" }));
+    await settle();
+    expect(hub.queries[0]).toMatchObject({ key: "GC.BR" });
+    expect(hub.queries.some((q) => q.kind === "dataset" && q.dataset === "board.swap" && q.key === "CURVE" && q.params["table"] === "curve")).toBe(true);
+    expect(text()).toContain("B3 swap curves (2026-12-10)");
+    expect(text()).toContain("13.500");
+    expect(text()).toContain("6.075");
+    expect(host.querySelector("[data-role='b3-swap'] .mkt-curve")?.getAttribute("data-points")).toBe("2,1,1");
+  });
+
   it("a withheld first answer (NOT_KNOWN_AS_OF) re-asks with a fresh cutoff", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     let n = 0;

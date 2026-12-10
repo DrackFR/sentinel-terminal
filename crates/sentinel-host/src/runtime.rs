@@ -592,6 +592,45 @@ impl HostRuntimeBuilder {
                             .as_ref()
                             .map(crate::ingest::fundamentals::CvmGateway::connector),
                     },
+                    s: {
+                        use sentinel_providers::official::{
+                            b3_swap, debentures, finra_trace, sovereign_ratings, ust_auctions,
+                        };
+                        crate::market::board::s::SSources {
+                            swap: Some(b3_swap::B3Swap::new(
+                                polite("b3 swap limiter")?,
+                                b3_swap::B3_SWAP_URL,
+                            )),
+                            deb: Some(debentures::Debentures::new(
+                                polite("anbima limiter")?,
+                                debentures::ANBIMA_DEB_BASE,
+                                debentures::SND_URL,
+                            )),
+                            bcb: Some(
+                                sentinel_providers::official::bcb::Bcb::new(
+                                    macro_gateway("bcb")?,
+                                    sentinel_providers::official::bcb::BcbConfig::default(),
+                                )
+                                .map_err(|_| HostError::Internal("bcb connector"))?
+                                .with_clock(Arc::new(
+                                    crate::clock::ProviderClock(Arc::clone(&clock)),
+                                )),
+                            ),
+                            ust: Some(ust_auctions::UstAuctions::new(
+                                polite("fiscal data limiter")?,
+                                ust_auctions::AUCTIONS_URL,
+                            )),
+                            finra: Some(finra_trace::FinraTrace::new(
+                                polite("finra limiter")?,
+                                finra_trace::TRACE_MONTHLY,
+                            )),
+                            wiki: Some(sovereign_ratings::SovereignRatings::new(
+                                polite("wikipedia limiter")?,
+                                sovereign_ratings::WIKIPEDIA_API,
+                            )),
+                            fred: Some(macro_gateway(crate::ingest::macro_sync::FRED_ALFRED)?),
+                        }
+                    },
                 },
                 Arc::clone(&vault),
             ))
