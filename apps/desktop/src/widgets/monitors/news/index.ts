@@ -383,7 +383,7 @@ export function mountNews(container: HTMLElement, ctx: WidgetMountContext): { un
           const seen = new Set(merged.map((i) => i.id));
           for (const r of sec.rows) if (!seen.has(r.id)) merged.push(r);
           secSource = sec.source;
-          secRefreshing = sec.refreshing;
+          secRefreshing = sec.refreshing || sec.source?.state === "pending";
         } catch {
           secSource = null;
         }

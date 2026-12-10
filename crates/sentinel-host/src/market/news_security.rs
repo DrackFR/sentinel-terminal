@@ -106,7 +106,9 @@ impl SecurityNewsService {
                     .collect();
             }
             (None, Some(_), _) => {
-                status.state = "failing".to_owned();
+                // Captured after the cutoff (a "now" query raced the first fetch): pending,
+                // so the panel asks again at its refresh cadence.
+                status.state = "pending".to_owned();
                 status.reason = Some(NOT_KNOWN_AS_OF.to_owned());
             }
             (None, None, Some(code)) => {

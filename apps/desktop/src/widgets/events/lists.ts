@@ -85,7 +85,7 @@ function mountList<R>(spec: ListSpec<R>) {
         provider: spec.provider,
         ...(snap?.personalUse === false && snap.state === "live" ? { extraTags: [spec.provider] } : {}),
       });
-      frame.setDetail(snap === null ? "" : spec.detail(rows, all));
+      frame.setDetail(snap === null || all.length === 0 ? "" : spec.detail(rows, all));
     }
 
     const poller = createPoller(
@@ -187,8 +187,9 @@ export const mountHalt = mountList<HaltRow>({
     { id: "trade", header: "Trading resumes", align: "left", width: "minmax(124px, 1.2fr)", value: (r) => r.resumedMs, render: text((r: HaltRow) => timeOf(r.resumedMs)) },
   ],
   detail: (rows) => {
-    const open = rows.filter((r) => r.resumedMs === null).length;
-    return `${rows.length} halts today · ${open} not yet resumed · official Nasdaq Trader feed`;
+    const now = Date.now();
+    const open = rows.filter((r) => r.resumedMs === null || r.resumedMs > now).length;
+    return `${rows.length} halts in the feed · ${open} not yet resumed · official Nasdaq Trader feed`;
   },
 });
 

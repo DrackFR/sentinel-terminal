@@ -232,7 +232,7 @@ export function mountPrediction(venue: Venue) {
       else if (book !== null && bids.length + asks.length === 0) rows.push(h("div", "evt-note", book.reason === null ? "The book is empty." : (venueStatement(venue, book.reason)?.lead ?? "—")));
       bookHost.replaceChildren(...rows);
       if (history !== null && history.points.length >= 2) histBody.replaceChildren(historySvg(history.points, `${m.outcome} probability, ${range}`));
-      else histBody.replaceChildren(h("div", "evt-note", history === null ? "Loading history…" : history.reason !== null ? (venueStatement(venue, history.reason)?.lead ?? "—") : "No price history for this range."));
+      else histBody.replaceChildren(h("div", "evt-note", history === null || history.reason === "NOT_KNOWN_AS_OF" || history.state === "pending" ? "Loading history…" : history.reason !== null ? (venueStatement(venue, history.reason)?.lead ?? "—") : "No price history for this range."));
     }
 
     function render(): void {
@@ -293,7 +293,7 @@ export function mountPrediction(venue: Venue) {
         if (unmounted || mine !== bookSeq || selected !== m.marketId) return false;
         book = decodePredBook(buf);
         renderDetail();
-        return book.refreshing || book.state === "pending";
+        return book.refreshing || book.state === "pending" || book.reason === "NOT_KNOWN_AS_OF";
       },
       { everyMs: BOOK_POLL_MS, refreshMs: 1_000, name: `${venue}-book` },
     );
@@ -307,7 +307,7 @@ export function mountPrediction(venue: Venue) {
         if (unmounted || mine !== histSeq || selected !== m.marketId) return false;
         history = decodePredHistory(buf);
         renderDetail();
-        return history.refreshing || history.state === "pending";
+        return history.refreshing || history.state === "pending" || history.reason === "NOT_KNOWN_AS_OF";
       },
       { everyMs: HISTORY_POLL_MS, refreshMs: REFRESH_MS, name: `${venue}-history` },
     );

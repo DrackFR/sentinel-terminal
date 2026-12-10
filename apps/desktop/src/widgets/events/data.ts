@@ -275,6 +275,7 @@ export const IPO_STATUSES: readonly { id: string; label: string }[] = [
 export const HALT_REASONS: Readonly<Record<string, string>> = {
   T1: "News pending",
   T2: "News released",
+  T3: "News and resumption times",
   T5: "Single-stock pause",
   T6: "Extraordinary activity",
   T8: "ETF",

@@ -483,6 +483,7 @@ async fn cmd_n_security_news_personal_use_figi_and_cutoff() {
     .await;
     assert!(resp["items"].as_array().unwrap().is_empty());
     assert_eq!(resp["sources"][0]["reason"], "NOT_KNOWN_AS_OF");
+    assert_eq!(resp["sources"][0]["state"], "pending");
 }
 
 #[tokio::test(start_paused = true)]
