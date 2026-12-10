@@ -7374,6 +7374,7 @@ mod m1_tests {
                 "company.data",
                 "portfolio.write",
                 "portfolio.board",
+                "ai.ask",
             ]
         );
     }

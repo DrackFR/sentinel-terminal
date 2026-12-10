@@ -422,6 +422,8 @@ mod tests {
         let h = hourly(&times, now, 3);
         assert_eq!(h.len(), 3);
         assert_eq!(h[2].1, 1);
-        assert_eq!(h[2].2, None, "history starts after the baseline window");
+        // The last hour has one covered day before it; the hour before has none.
+        assert_eq!(h[2].2, Some(0.0));
+        assert_eq!(h[1].2, None);
     }
 }
