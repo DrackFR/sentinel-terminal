@@ -292,31 +292,31 @@ pub struct Seas;
 #[sentinel_cmd(code = "CIX", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Cix;
 
-#[sentinel_cmd(code = "CORR", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "CORR", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Corr;
 
-#[sentinel_cmd(code = "CORM", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "CORM", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Corm;
 
-#[sentinel_cmd(code = "REG", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "REG", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Reg;
 
-#[sentinel_cmd(code = "SDIAG", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "SDIAG", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Sdiag;
 
-#[sentinel_cmd(code = "DRAW", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "DRAW", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Draw;
 
-#[sentinel_cmd(code = "VOLS", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "VOLS", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Vols;
 
-#[sentinel_cmd(code = "ANOM", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "ANOM", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Anom;
 
-#[sentinel_cmd(code = "EVTS", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "EVTS", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Evts;
 
-#[sentinel_cmd(code = "FCST", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "FCST", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Fcst;
 
 #[sentinel_cmd(code = "BENCH", domain = "ChartingQuantStats", status = "Planned")]
@@ -898,31 +898,31 @@ pub struct KpiExt;
 #[sentinel_cmd(code = "MCP", domain = "SQuantAiCockpit", status = "Planned")]
 pub struct Mcp;
 
-#[sentinel_cmd(code = "PORT", domain = "SQuantAiCockpit", status = "Planned")]
+#[sentinel_cmd(code = "PORT", domain = "SQuantAiCockpit", status = "Implemented")]
 pub struct Port;
 
-#[sentinel_cmd(code = "JRNL", domain = "SQuantAiCockpit", status = "Planned")]
+#[sentinel_cmd(code = "JRNL", domain = "SQuantAiCockpit", status = "Implemented")]
 pub struct Jrnl;
 
-#[sentinel_cmd(code = "ALOC", domain = "SQuantAiCockpit", status = "Planned")]
+#[sentinel_cmd(code = "ALOC", domain = "SQuantAiCockpit", status = "Implemented")]
 pub struct Aloc;
 
-#[sentinel_cmd(code = "VTGT", domain = "SQuantAiCockpit", status = "Planned")]
+#[sentinel_cmd(code = "VTGT", domain = "SQuantAiCockpit", status = "Implemented")]
 pub struct Vtgt;
 
-#[sentinel_cmd(code = "PLAN", domain = "SQuantAiCockpit", status = "Planned")]
+#[sentinel_cmd(code = "PLAN", domain = "SQuantAiCockpit", status = "Implemented")]
 pub struct Plan;
 
-#[sentinel_cmd(code = "LOOK", domain = "SQuantAiCockpit", status = "Planned")]
+#[sentinel_cmd(code = "LOOK", domain = "SQuantAiCockpit", status = "Implemented")]
 pub struct Look;
 
-#[sentinel_cmd(code = "RMSI", domain = "SQuantAiCockpit", status = "Planned")]
+#[sentinel_cmd(code = "RMSI", domain = "SQuantAiCockpit", status = "Implemented")]
 pub struct Rmsi;
 
-#[sentinel_cmd(code = "RMST", domain = "SQuantAiCockpit", status = "Planned")]
+#[sentinel_cmd(code = "RMST", domain = "SQuantAiCockpit", status = "Implemented")]
 pub struct Rmst;
 
-#[sentinel_cmd(code = "UDF", domain = "SQuantAiCockpit", status = "Planned")]
+#[sentinel_cmd(code = "UDF", domain = "SQuantAiCockpit", status = "Implemented")]
 pub struct Udf;
 
 #[sentinel_cmd(code = "AIOD", domain = "SQuantAiCockpit", status = "Planned")]
