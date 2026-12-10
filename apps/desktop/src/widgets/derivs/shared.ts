@@ -1,6 +1,7 @@
 // Shared bits of the derivatives / FX pack (SPEC-0021 A5): symbol mapping from the panel's listing, the
 // honest empty statements and the "still loading" test. The frame and poller are the monitors' ones.
 import type { WidgetMountContext } from "../../registry/contracts";
+import { classifyFreshness } from "../../shell/FreshnessBadge";
 import { needsPersonalUse, NOT_KNOWN_AS_OF, reasonText } from "../monitors/shared/panel";
 
 export const B3_EXCHANGES: readonly string[] = ["B3", "BZ", "BVMF", "SA"];
@@ -54,9 +55,15 @@ export function reasonStatement(reason: string | null, what: string): { lead: st
   return { lead: `${what[0]?.toUpperCase() ?? ""}${what.slice(1)} are unavailable.`, rest: `The source answered: ${reasonText(reason)}.` };
 }
 
-/** Days from `nowMs` to an expiry in unix seconds (fractional). */
+/**
+ * Yahoo stamps an expiry at 00:00 UTC of its date; US listed options stop trading at the 16:00 New York close,
+ * 21:00 UTC (20:00 in daylight time, an hour that does not matter at this precision).
+ */
+export const EXPIRY_CLOSE_OFFSET_S = 21 * 3600;
+
+/** Days from `nowMs` to the close of an expiry date given in unix seconds (fractional). */
 export function daysTo(expiryS: number, nowMs: number): number {
-  return (expiryS * 1000 - nowMs) / 86_400_000;
+  return ((expiryS + EXPIRY_CLOSE_OFFSET_S) * 1000 - nowMs) / 86_400_000;
 }
 
 /** `2026-12-18` from unix seconds. */
@@ -82,3 +89,18 @@ export function parseOvmeModifier(text: string | undefined): { side: "call" | "p
 
 export const pctOf = (fraction: number | null): number | null => (fraction === null ? null : fraction * 100);
 export const toneOfSign = (v: number | null): "neutral" | "up" | "down" => (v === null || v === 0 ? "neutral" : v > 0 ? "up" : "down");
+
+/**
+ * The panel context with live freshness: the shared frame reports `*` (delayed), which is wrong for venue data
+ * polled every few seconds; while `live()` holds, the badge is classified from the capture age (A / L / S).
+ */
+export function liveFreshnessCtx(ctx: WidgetMountContext, live: () => boolean = () => true): WidgetMountContext {
+  return {
+    ...ctx,
+    onFreshnessChange: (meta) => {
+      if (!live() || meta.code !== "*" || meta.sourceProvider === "demo") return ctx.onFreshnessChange(meta);
+      const { entitlementNote: _note, ...rest } = meta;
+      ctx.onFreshnessChange({ ...rest, code: classifyFreshness(Math.max(0, Date.now() - Date.parse(meta.updatedAtUtc))) });
+    },
+  };
+}

@@ -3,7 +3,8 @@
 //!
 //! Values are display references (never stored). Yahoo publishes no announcement time,
 //! so `known_at` is the capture time (Rule D3). A zero bid / ask means "no quote" and is
-//! returned as `None`; a non-positive implied volatility is returned as `None`.
+//! returned as `None`; an implied volatility below [`MIN_IMPLIED_VOL`] (Yahoo's `1e-5`
+//! placeholder for contracts it cannot solve) is returned as `None`.
 
 use jiff::Timestamp;
 use serde::Deserialize;
@@ -129,6 +130,13 @@ fn positive(v: Option<f64>) -> Option<f64> {
     finite(v).filter(|x| *x > 0.0)
 }
 
+/// Smallest implied volatility taken as a real quote (0.1 %); Yahoo writes `1e-5` when it has none.
+pub const MIN_IMPLIED_VOL: f64 = 1e-3;
+
+fn implied_vol(v: Option<f64>) -> Option<f64> {
+    finite(v).filter(|x| *x >= MIN_IMPLIED_VOL)
+}
+
 fn non_negative(v: Option<f64>) -> Option<f64> {
     finite(v).filter(|x| *x >= 0.0)
 }
@@ -155,7 +163,7 @@ fn contracts(rows: Vec<WireContract>) -> Result<Vec<YahooOptionContract>, Provid
             change: finite(c.change),
             volume: non_negative(c.volume),
             open_interest: non_negative(c.open_interest),
-            implied_volatility: positive(c.implied_volatility),
+            implied_volatility: implied_vol(c.implied_volatility),
             in_the_money: c.in_the_money,
             last_trade,
         });
@@ -240,7 +248,7 @@ mod tests {
             "quote":{"regularMarketPrice":101.5,"regularMarketPreviousClose":100.0,"regularMarketTime":900,"currency":"USD","shortName":"Xyz"},
             "options":[{"expirationDate":1000,
               "calls":[{"contractSymbol":"XYZC110","strike":110,"bid":0,"ask":1.2,"lastPrice":1.0,"impliedVolatility":0.31,"openInterest":50,"inTheMoney":false},
-                       {"contractSymbol":"XYZC90","strike":90,"bid":11.5,"ask":12.0,"lastPrice":11.8,"volume":7,"impliedVolatility":0.0,"lastTradeDate":800,"inTheMoney":true}],
+                       {"contractSymbol":"XYZC90","strike":90,"bid":11.5,"ask":12.0,"lastPrice":11.8,"volume":7,"impliedVolatility":0.0000100000000000001,"lastTradeDate":800,"inTheMoney":true}],
               "puts":[{"contractSymbol":"XYZP100","strike":100,"bid":2.0,"ask":2.2,"impliedVolatility":0.28}]}]}],"error":null}}"#;
         let chain = parse_option_chain(body, Timestamp::from_second(950).unwrap()).unwrap();
         assert_eq!(chain.underlying, "XYZ");

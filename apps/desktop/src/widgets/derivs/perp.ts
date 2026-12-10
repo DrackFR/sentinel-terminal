@@ -22,13 +22,14 @@ import {
   type PerpContext,
   type Trade,
 } from "./data/datasets";
-import { coinOf, hms, reasonStatement, toneOfSign, unsettled } from "./shared";
+import { coinOf, hms, liveFreshnessCtx, reasonStatement, toneOfSign, unsettled } from "./shared";
 
 export const VENUE = "hyperliquid";
 export const HYPE_POLL_MS = 5_000;
 export const DOM_POLL_MS = 2_000;
 export const TAS_POLL_MS = 3_000;
 const REFRESH_MS = 1_000;
+export const VENUE_TAG = "Personal use · venue public data";
 const HYPE_BOOK_LEVELS = 10;
 
 /** Price digits from the mark: more for small coins. */
@@ -55,7 +56,7 @@ function perpPanel(
   load: (coin: string, nowMs: number) => Promise<PerpContext>,
   onCoin: () => void,
 ): PerpPanel & { poller: ReturnType<typeof createPoller>; render(ctxState: PerpContext | null, hostError: string | null, hasValues: boolean): void } {
-  const frame = createMonitorFrame(container, ctx, { className: opts.className, label: opts.label });
+  const frame = createMonitorFrame(container, liveFreshnessCtx(ctx), { className: opts.className, label: opts.label });
   let coin = coinOf(ctx.symbolDisplay ?? ctx.modifier);
   let seq = 0;
   let destroyed = false;
@@ -77,7 +78,8 @@ function perpPanel(
       const mine = ++seq;
       const s = await load(coin, Date.now());
       if (destroyed || mine !== seq) return false;
-      return unsettled(s.state, s.reason, s.refreshing);
+      // The host refreshes perps every few seconds: only a cold or withheld answer shortens the cadence.
+      return unsettled(s.state, s.reason, false);
     },
     { everyMs: opts.everyMs, refreshMs: REFRESH_MS, name: opts.name },
   );
@@ -90,7 +92,15 @@ function perpPanel(
       if (hasValues) frame.showEmpty(null);
       else if (s === null) frame.showEmpty(hostError !== null ? { lead: `${coin} perp data is unavailable.`, rest: HOST_DOWN_REST } : { lead: `Loading ${coin}…`, rest: "" });
       else frame.showEmpty(reasonStatement(s.reason, `${coin} perpetuals`) ?? { lead: `Loading ${coin}…`, rest: "" });
-      frame.setProvenance({ demo: false, personalUse: false, knownAtMs: hasValues ? (s?.bookKnownAtMs ?? s?.tradesKnownAtMs ?? s?.knownAtMs ?? null) : null, refreshing: s?.refreshing === true, provider: "Hyperliquid" });
+      // Venue public data, labelled personal use as CRYP does (SPEC-0021 A4.4); live, so not "delayed".
+      frame.setProvenance({
+        demo: false,
+        personalUse: false,
+        knownAtMs: hasValues ? (s?.bookKnownAtMs ?? s?.tradesKnownAtMs ?? s?.knownAtMs ?? null) : null,
+        refreshing: !hasValues && s?.refreshing === true,
+        provider: "Hyperliquid",
+        ...(hasValues ? { extraTags: [VENUE_TAG] } : {}),
+      });
     },
     destroy() {
       destroyed = true;

@@ -490,6 +490,21 @@ async fn cmd_fx_snapshot_yahoo_pairs_ranges_and_ptax_fallback() {
     assert_eq!(router.count("/v7/finance/quote"), 0);
     assert_eq!(router.count("bcdata.sgs.1/"), 1);
     assert_eq!(router.count("bcdata.sgs.21619/"), 1);
+    // A fixing captured after the cutoff is withheld as NOT_KNOWN_AS_OF (the widget re-asks),
+    // never reported as "no source".
+    let before = call(
+        &t,
+        "market.fx_snapshot",
+        json!({ "universe": "FX.DEFAULT", "as_of": BEFORE }),
+    )
+    .await;
+    let usd = find(&before["rows"], "pair", "USDBRL");
+    assert_eq!(usd["last"], Value::Null);
+    assert_eq!(usd["reason"], "NOT_KNOWN_AS_OF");
+    assert_eq!(
+        find(&before["rows"], "pair", "GBPUSD")["reason"],
+        "NO_SOURCE"
+    );
 }
 
 // ------------------------------------------------------------------ HYPE / DOM / TAS

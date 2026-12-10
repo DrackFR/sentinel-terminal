@@ -2,7 +2,7 @@
 // the host's `opt.chain` (Yahoo options, personal use, delayed). B3 options have no source: the panel says so.
 import type { WidgetMountContext } from "../../registry/contracts";
 import { Button } from "../../ui/Button";
-import { DataTable, type Column } from "../../ui/DataTable";
+import { DataTable, TABLE_ROW_PX_XS, type Column } from "../../ui/DataTable";
 import { fmtCompact, fmtNumber, fmtSigned } from "../../ui/format";
 import { Select } from "../../ui/Select";
 import { TextInput } from "../../ui/TextInput";
@@ -27,6 +27,7 @@ export function mountOmon(container: HTMLElement, ctx: WidgetMountContext): { un
   let chain: Chain | null = null;
   let hostError: string | null = null;
   let selected: number | null = null;
+  let centered = false;
   let unmounted = false;
   let seq = 0;
 
@@ -98,6 +99,22 @@ export function mountOmon(container: HTMLElement, ctx: WidgetMountContext): { un
   });
   tableHost.append(table.el);
 
+  /**
+   * Scrolls the at-the-money strike to the middle of the table once per loaded chain. The panel may not be laid
+   * out yet (mount, maximize), so it retries for a moment until the table body can scroll.
+   */
+  function centerAtm(rows: readonly StrikeRow[], tries = 20): void {
+    const k = atmStrike();
+    const body = table.el.querySelector<HTMLElement>(".ui-table__body");
+    const idx = rows.findIndex((r) => r.strike === k);
+    if (body === null || idx < 0 || unmounted) return;
+    if (body.clientHeight === 0 || body.scrollHeight <= body.clientHeight) {
+      if (tries > 0) setTimeout(() => centerAtm(rows, tries - 1), 150);
+      return;
+    }
+    body.scrollTop = Math.max(0, idx * TABLE_ROW_PX_XS - body.clientHeight / 2);
+  }
+
   function describe(): void {
     const row = strikeRows(chain?.contracts ?? []).find((r) => r.strike === selected);
     if (row === undefined) return;
@@ -116,6 +133,10 @@ export function mountOmon(container: HTMLElement, ctx: WidgetMountContext): { un
     if (c === null) frame.showEmpty(hostError !== null ? { lead: OMON_HOST_LEAD, rest: HOST_DOWN_REST } : { lead: "Loading the option chain…", rest: "" });
     else if (rows.length === 0) frame.showEmpty(reasonStatement(c.reason, "option chains") ?? (c.state === "pending" ? { lead: "Loading the option chain…", rest: "" } : { lead: "No contracts for this expiry.", rest: "" }));
     else frame.showEmpty(null);
+    if (!centered && rows.length > 0) {
+      centered = true;
+      centerAtm(rows);
+    }
     frame.setProvenance({ demo: false, personalUse: c?.personalUse === true, knownAtMs: rows.length > 0 ? (c?.knownAtMs ?? null) : null, refreshing: c?.refreshing === true });
     if (c !== null && rows.length > 0 && selected === null) {
       const u = c.underlying;
@@ -151,6 +172,7 @@ export function mountOmon(container: HTMLElement, ctx: WidgetMountContext): { un
   function refetch(): void {
     chain = null;
     selected = null;
+    centered = false;
     frame.setDetail("");
     render();
     poller.now();

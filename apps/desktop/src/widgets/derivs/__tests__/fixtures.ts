@@ -3,8 +3,9 @@
 import { encodeTable } from "../../monitors/data/arrow";
 
 export const NOW_MS = Date.UTC(2026, 11, 9, 15, 0, 0);
-export const EXPIRY_S = Date.UTC(2027, 0, 15, 21, 0, 0) / 1000;
-export const EXPIRY2_S = Date.UTC(2027, 1, 19, 21, 0, 0) / 1000;
+// Yahoo stamps expiries at 00:00 UTC of the expiry date.
+export const EXPIRY_S = Date.UTC(2027, 0, 15) / 1000;
+export const EXPIRY2_S = Date.UTC(2027, 1, 19) / 1000;
 
 const status = (s: Record<string, unknown>): Record<string, string> => ({ "sentinel.status": JSON.stringify(s) });
 

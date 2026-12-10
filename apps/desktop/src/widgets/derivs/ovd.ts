@@ -130,7 +130,8 @@ export function mountOvd(container: HTMLElement, ctx: WidgetMountContext): { unm
     if (d === null) frame.showEmpty(hostError !== null ? { lead: "The volatility overview is unavailable.", rest: HOST_DOWN_REST } : { lead: "Loading the volatility overview…", rest: "" });
     else if (rows.length === 0) frame.showEmpty(reasonStatement(d.reason, "option chains") ?? { lead: "Loading the volatility overview…", rest: "" });
     else frame.showEmpty(null);
-    drawSmile(rows.find((r) => r.expiry === selected) ?? rows[0]);
+    // Default to the first expiry a week or more out: the last days' wings are mostly noise.
+    drawSmile(rows.find((r) => r.expiry === selected) ?? rows.find((r) => daysTo(r.expiry, Date.now()) >= 7) ?? rows[0]);
     frame.setProvenance({ demo: false, personalUse: d?.personalUse === true, knownAtMs: rows.length > 0 ? (d?.knownAtMs ?? null) : null, refreshing: d?.refreshing === true });
     if (d !== null && rows.length > 0) {
       const cv = rows.reduce((a, r) => a + r.callVolume, 0);

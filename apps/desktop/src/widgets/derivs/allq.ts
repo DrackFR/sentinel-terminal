@@ -9,7 +9,8 @@ import { TextInput } from "../../ui/TextInput";
 import { h } from "../../ui/types";
 import { createMonitorFrame, createPoller, hostCode, HOST_DOWN_REST, PERSONAL_USE_LABEL } from "../monitors/shared/panel";
 import { decodeAllQuotes, DS_ALLQ, parityUsd, queryDataset, type AllQuotes, type VenueQuote } from "./data/datasets";
-import { coinOf, hostSymbol, reasonStatement, toneOfSign, unsettled } from "./shared";
+import { VENUE_TAG } from "./perp";
+import { coinOf, hostSymbol, liveFreshnessCtx, reasonStatement, toneOfSign, unsettled } from "./shared";
 
 export const ALLQ_POLL_MS = 15_000;
 export const ALLQ_REFRESH_MS = 1_500;
@@ -45,8 +46,8 @@ const digits = (v: number | null): number => (v === null ? 2 : Math.abs(v) >= 10
 
 export function mountAllq(container: HTMLElement, ctx: WidgetMountContext): { unmount(): void; setVisible(visible: boolean): void } {
   const hub = ctx.dataHub;
-  const frame = createMonitorFrame(container, ctx, { className: "drv-allq", label: "All quotes" });
   let cls: AllqClass = guessClass(ctx.symbolDisplay);
+  const frame = createMonitorFrame(container, liveFreshnessCtx(ctx, () => cls === "crypto"), { className: "drv-allq", label: "All quotes" });
   let symbol = symbolFor(ctx.symbolDisplay, cls) ?? (cls === "crypto" ? "BTC" : "PETR4.SA");
   let data: AllQuotes | null = null;
   let hostError: string | null = null;
@@ -127,7 +128,14 @@ export function mountAllq(container: HTMLElement, ctx: WidgetMountContext): { un
     else if (rows.length === 0) frame.showEmpty({ lead: `No venues list ${symbol}.`, rest: "Crypto covers Binance and Hyperliquid; equities cover the primary listing and its known ADR / BDR lines." });
     else frame.showEmpty(null);
     const known = priced.reduce<number | null>((a, r) => (r.knownAtMs === null ? a : Math.max(a ?? 0, r.knownAtMs)), null);
-    frame.setProvenance({ demo: false, personalUse: priced.some((r) => r.personalUse), knownAtMs: known, refreshing: data?.refreshing === true, provider: cls === "crypto" ? "Binance · Hyperliquid" : "host" });
+    frame.setProvenance({
+      demo: false,
+      personalUse: priced.some((r) => r.personalUse),
+      knownAtMs: known,
+      refreshing: data?.refreshing === true,
+      provider: cls === "crypto" ? "Binance · Hyperliquid" : "host",
+      ...(cls === "crypto" && priced.length > 0 ? { extraTags: [VENUE_TAG] } : {}),
+    });
     frame.setDetail(
       cls === "equity"
         ? `USD/BRL ${fmtNumber(data?.usdBrl ?? null, { dp: 4 })} · parity = price ÷ shares per unit, BRL lines at USD/BRL · ref = first priced line`

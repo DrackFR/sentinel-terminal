@@ -105,7 +105,8 @@ describe("OVME", () => {
     expect(f.strike).toBe(100);
     expect(f.volPct).toBe(25);
     expect(f.marketPrice).toBeCloseTo(4.0, 10);
-    expect(f.days).toBeCloseTo((EXPIRY_S * 1000 - NOW_MS) / 86_400_000, 1);
+    // To the 16:00 New York close (21:00 UTC) of the expiry date, not Yahoo's 00:00 UTC stamp.
+    expect(f.days).toBeCloseTo((Date.UTC(2027, 0, 15, 21) - NOW_MS) / 86_400_000, 1);
   });
   it("prefills the contract named by the modifier", () => {
     const f = prefillFromChain(decodeChain(chainBuffer()), NOW_MS, { side: "put", strike: 90 });

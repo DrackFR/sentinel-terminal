@@ -362,6 +362,8 @@ impl FxService {
         dto.reason = Some(
             match (quote, &self.yahoo, cache.quote_error) {
                 (Some(_), _, _) => NOT_KNOWN_AS_OF,
+                // A fixing exists but was captured after `as_of` (Rule D3): withheld, not missing.
+                _ if ptax_withheld(spec, cache, as_of) => NOT_KNOWN_AS_OF,
                 (None, None, _) => NO_SOURCE,
                 (None, Some(_), Some(code)) => code,
                 (None, Some(_), None) if cache.next_quote.is_some() => "NO_DATA",
@@ -406,6 +408,20 @@ impl FxService {
         dto.ref_date = Some(date.to_string());
         dto.known_at = Some(rfc3339(known_at));
         true
+    }
+}
+
+/// The pair has PTAX fixings, all captured after `as_of`.
+fn ptax_withheld(spec: &FxSpec, cache: &Cache, as_of: Timestamp) -> bool {
+    let after = |s: &Option<Result<Vec<Fixing>, &'static str>>| match s {
+        Some(Ok(f)) => !f.is_empty() && f.iter().all(|x| x.known_at > as_of),
+        _ => false,
+    };
+    match spec.ptax {
+        Ptax::None => false,
+        Ptax::UsdBrl => after(&cache.usd),
+        Ptax::EurBrl => after(&cache.eur),
+        Ptax::EurUsd => after(&cache.usd) || after(&cache.eur),
     }
 }
 

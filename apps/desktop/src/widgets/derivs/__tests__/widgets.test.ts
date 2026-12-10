@@ -203,8 +203,14 @@ describe("FX", () => {
 describe("perps", () => {
   it("HYPE shows the contract, book, funding and trades of the panel's coin", async () => {
     const hub = hubOf(serveAll);
-    const w = mount(ctxOf(hub, "HYPE", { symbolDisplay: "BTCUSDT" }));
+    const ctx = ctxOf(hub, "HYPE", { symbolDisplay: "BTCUSDT" });
+    const w = mount(ctx);
     await settle();
+    // Venue data polled every few seconds is classified by age, never reported as delayed (`*`).
+    const reported = vi.mocked(ctx.onFreshnessChange).mock.calls.map(([m]) => m.code);
+    expect(reported.length).toBeGreaterThan(0);
+    expect(reported).not.toContain("*");
+    expect(text()).toContain("Personal use · venue public data");
     expect(hub.queries.map((q) => q.dataset).sort()).toEqual(["perp.book", "perp.funding", "perp.trades"]);
     expect(hub.queries.every((q) => q.key === "BTC" && q.params["venue"] === "hyperliquid")).toBe(true);
     expect(text()).toContain("90,000.0");
