@@ -570,13 +570,25 @@ pub struct Termp;
 #[sentinel_cmd(code = "TRACE", domain = "MarketSurveillanceMacro", status = "Planned")]
 pub struct Trace;
 
-#[sentinel_cmd(code = "LIQ", domain = "MarketSurveillanceMacro", status = "Planned")]
+#[sentinel_cmd(
+    code = "LIQ",
+    domain = "MarketSurveillanceMacro",
+    status = "Implemented"
+)]
 pub struct Liq;
 
-#[sentinel_cmd(code = "FLOW", domain = "MarketSurveillanceMacro", status = "Planned")]
+#[sentinel_cmd(
+    code = "FLOW",
+    domain = "MarketSurveillanceMacro",
+    status = "Implemented"
+)]
 pub struct Flow;
 
-#[sentinel_cmd(code = "FEDS", domain = "MarketSurveillanceMacro", status = "Planned")]
+#[sentinel_cmd(
+    code = "FEDS",
+    domain = "MarketSurveillanceMacro",
+    status = "Implemented"
+)]
 pub struct Feds;
 
 #[sentinel_cmd(code = "CYCL", domain = "MarketSurveillanceMacro", status = "Planned")]
@@ -732,26 +744,46 @@ pub struct Defi;
 #[sentinel_cmd(code = "DVOL", domain = "DerivativesFxCryptoPerps", status = "Planned")]
 pub struct Dvol;
 
-#[sentinel_cmd(code = "USD", domain = "DerivativesFxCryptoPerps", status = "Planned")]
+#[sentinel_cmd(
+    code = "USD",
+    domain = "DerivativesFxCryptoPerps",
+    status = "Implemented"
+)]
 pub struct Usd;
 
-#[sentinel_cmd(code = "FXFC", domain = "DerivativesFxCryptoPerps", status = "Planned")]
+#[sentinel_cmd(
+    code = "FXFC",
+    domain = "DerivativesFxCryptoPerps",
+    status = "Implemented"
+)]
 pub struct Fxfc;
 
-#[sentinel_cmd(code = "FXFM", domain = "DerivativesFxCryptoPerps", status = "Planned")]
+#[sentinel_cmd(
+    code = "FXFM",
+    domain = "DerivativesFxCryptoPerps",
+    status = "Implemented"
+)]
 pub struct Fxfm;
 
-#[sentinel_cmd(code = "FRD", domain = "DerivativesFxCryptoPerps", status = "Planned")]
+#[sentinel_cmd(
+    code = "FRD",
+    domain = "DerivativesFxCryptoPerps",
+    status = "Implemented"
+)]
 pub struct Frd;
 
 #[sentinel_cmd(
     code = "BRMFX",
     domain = "DerivativesFxCryptoPerps",
-    status = "Planned"
+    status = "Implemented"
 )]
 pub struct Brmfx;
 
-#[sentinel_cmd(code = "SDRV", domain = "DerivativesFxCryptoPerps", status = "Planned")]
+#[sentinel_cmd(
+    code = "SDRV",
+    domain = "DerivativesFxCryptoPerps",
+    status = "Implemented"
+)]
 pub struct Sdrv;
 
 #[sentinel_cmd(code = "YASQ", domain = "DerivativesFxCryptoPerps", status = "Planned")]
