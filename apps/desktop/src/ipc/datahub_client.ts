@@ -42,6 +42,7 @@ export const CONTROL_COMMANDS = [
   "redock_panel",
   "show_main_window",
   "broadcast_link_group",
+  "broadcast_appearance",
   "snap_detached_window",
   "quit_app",
 ] as const;

@@ -66,6 +66,7 @@ macro_rules! with_control_commands {
                 commands::windows::redock_panel,
                 commands::windows::show_main_window,
                 commands::windows::broadcast_link_group,
+                commands::windows::broadcast_appearance,
                 commands::windows::snap_detached_window,
                 commands::windows::quit_app,
             ]

@@ -25,6 +25,7 @@ import {
   type StateEntry,
 } from "./api";
 import { CalcError, FUNCTIONS, evaluate, formatResult } from "./calc";
+import { mountAppearanceSection } from "./appearance-panel";
 import "./nav.css";
 
 const log = getLogger("widgets.nav");
@@ -418,12 +419,8 @@ export function mountSettingsWith(container: HTMLElement, _ctx: NavContext, api:
   const appearance = section("Appearance");
   const storage = section("Storage");
   root.append(sources, appearance, storage);
-  appearance.append(
-    kv([
-      ["Theme", "UI 2.0 dark (the only theme in this build)"],
-      ["Density", "Standard (fixed in this build)"],
-    ]),
-  );
+  const look = mountAppearanceSection();
+  appearance.append(look.el);
 
   const sw = bag.add(
     Switch({
@@ -530,6 +527,7 @@ export function mountSettingsWith(container: HTMLElement, _ctx: NavContext, api:
   return {
     unmount: () => {
       alive = false;
+      look.destroy();
       bag.destroy();
       root.remove();
     },

@@ -1,0 +1,166 @@
+/*
+ * Appearance options (Settings > Appearance; appearance/index.ts). Everything keys off <html>:
+ * the font roles (--stack-<role> in tokens.css), data-widget-style, data-tab-shape. Corners and themes are
+ * token blocks in tokens.css. Selectors carry :root so they outrank the component CSS loaded later.
+ */
+
+/* ==== font roles ===================================================================================================
+   Default text (--stack-body, through --font-ui) reaches everything not listed here by inheritance. */
+
+/* headings: title bars, tabs, menus, table headers, section titles */
+:root :is(.titlebar, .tab-title, .panel__title, .panel__ftab, .ui-tabs__tab, .ui-menu__label, .ui-table__th, .ui-kv__title) {
+  font-family: var(--stack-head);
+}
+
+/* numbers: table cells, figures, key-value values */
+:root :is(.ui-table__td, .ui-stat__value, .ui-kv__value) {
+  font-family: var(--stack-num);
+}
+
+/* command line and editable fields */
+:root :is(.command-bar__input, .cmdline, .panel__sec-input, .ui-input__field, .ai-prompt) {
+  font-family: var(--stack-cmd);
+}
+
+/* fixed: code, SQL, keys */
+:root :is(code, pre, kbd, samp, .cm-content) {
+  font-family: var(--stack-fixed);
+}
+
+/* reading surfaces: company descriptions, AI answers and chat, notes */
+:root :is(.des-desc__text, .ai-statement, .ib-msg, .evt-note, .prose) {
+  font-family: var(--stack-prose);
+}
+
+/* ==== widget style =================================================================================================
+   quiet: the rules under toolbars and tab rows go and headers take the panel surface.
+   sheet: also no row or column rules in tables. */
+:root:is([data-widget-style="quiet"], [data-widget-style="sheet"]) .panel :is(.panel__ftabs, .ui-tabs--function, .ui-toolbar) {
+  border-bottom-color: transparent;
+}
+
+:root:is([data-widget-style="quiet"], [data-widget-style="sheet"]) .panel .ui-table__head {
+  background: var(--surface);
+}
+
+:root[data-widget-style="sheet"] .panel .ui-table__row {
+  border-bottom-color: transparent;
+}
+
+:root[data-widget-style="sheet"] .panel :is(.ui-table__th + .ui-table__th, .ui-table__td + .ui-table__td) {
+  border-left-color: transparent;
+}
+
+/* ==== tab shape ====================================================================================================
+   underline (default): a 2px rule under the active tab. filled: the active tab takes the active-tab green.
+   boxed: the active tab is outlined. Workspace tabs, panel function tabs and kit tabs. */
+:root:is([data-tab-shape="filled"], [data-tab-shape="boxed"]) :is(.tab.active, .panel__ftab.is-active, .ui-tabs__tab.is-active)::after {
+  display: none;
+}
+
+:root[data-tab-shape="filled"] :is(.tab.active, .panel__ftab.is-active, .ui-tabs__tab.is-active) {
+  background: var(--active);
+  color: var(--text-strong);
+}
+
+:root[data-tab-shape="boxed"] :is(.tab.active, .panel__ftab.is-active, .ui-tabs__tab.is-active) {
+  outline: 1px solid var(--line-strong);
+  outline-offset: -1px;
+  border-radius: var(--radius);
+  background: var(--surface-3);
+}
+
+/* ==== Settings > Appearance rows ==================================================================================== */
+.ap-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-height: 26px;
+}
+
+.ap-row__label {
+  flex: 0 0 120px;
+  color: var(--text-muted);
+}
+
+.ap-row__note {
+  color: var(--text-faint);
+  font-size: var(--fs-label);
+}
+
+.ap-row__note.is-bad {
+  color: var(--down);
+}
+
+.ap-row__note.is-ok {
+  color: var(--up);
+}
+
+.ap-colors {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 4px 16px;
+  margin: 6px 0 8px;
+}
+
+.ap-color {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ap-color span {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+.ap-color code {
+  color: var(--text-faint);
+  font-size: var(--fs-label);
+}
+
+.ap-color input[type="color"] {
+  flex: none;
+  width: 28px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: none;
+}
+
+.ap-font {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: 2px 8px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.ap-font__hint {
+  grid-column: 2;
+  color: var(--text-faint);
+  font-size: var(--fs-label);
+}
+
+.ap-font__ctl {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ap-font__ctl input[type="file"] {
+  display: none;
+}
+
+.ap-font__sample {
+  color: var(--text);
+  font-size: var(--fs-ui);
+}
