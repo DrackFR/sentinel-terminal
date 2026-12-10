@@ -101,6 +101,7 @@
 > - **A3.5 — C2 interval rejection is not swallowed (§4.6, §7; Tech Lead round 2, option 1).**
 >   - *The problem.* SPEC-0011 A2-a rejects an unserved OHLCV interval with `IpcError` `not_ready`, and rule (b) of the DEMO adapter would turn that into demo intraday bars. The §4.1 C2 fallback (`D`/`W`/`M` only) could then never run.
 >   - *The fix.* The adapter re-throws exactly that rejection, so `G` applies the C2 fallback. `GIP` keeps its explicit, labelled DEMO history. A §7 test covers both.
+> - **A3.6 — GIP on host intraday bars (markets batch D, SPEC-0011 A7).** `GIP`/`GIP5` offer `1m`/`5m`/`15m`, open on `Raw` prices and pass the listing parsed from `symbolDisplay`; the forming bar folds quotes at the chosen step. The explicit DEMO history stays only when the C2 rejection still comes back (no exchange in the symbol). An empty host answer shows a statement by reason (personal use off, unverified listing, upstream down), never demo bars.
 
 ---
 

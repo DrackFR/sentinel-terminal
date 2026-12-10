@@ -29,9 +29,11 @@ pub mod cb_calendar;
 pub mod crypto;
 pub mod equity;
 pub mod fx;
+pub mod intraday;
 pub mod news;
 pub mod options;
 pub mod perp;
+pub mod rates;
 pub mod screener;
 
 use std::collections::{BTreeMap, HashMap};
