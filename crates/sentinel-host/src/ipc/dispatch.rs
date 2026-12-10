@@ -12,8 +12,8 @@ use sentinel_core::shp1::{
     IdentityLookupDto, IndexSnapshotReq, IntradayReq, MacroSyncReq, MoversReq, NewsBacklogReq,
     NewsSecurityReq, PredictionReq, ProviderSetEnabledReq, ProviderStatusDto,
     QuotaResetProviderReq, RatesReq, TriggerSyncReq, VaultDeleteSecretReq, VaultMetadataDto,
-    FORBIDDEN_ROLE, INVALID_ARGUMENT, INVALID_CREDENTIAL, NOT_AVAILABLE, PROTOCOL_ERROR, STORAGE,
-    VAULT_LOCKED,
+    FORBIDDEN_ROLE, INVALID_ARGUMENT, INVALID_CREDENTIAL, NOT_AVAILABLE, PROTOCOL_ERROR,
+    RATE_LIMITED, STORAGE, VAULT_LOCKED,
 };
 use sentinel_core::shp1::{AllQuotesReq, FxSnapshotReq, OptionChainReq, PerpDetailReq};
 use sentinel_core::ProviderId;
@@ -80,6 +80,150 @@ fn vault_error(e: &HostError) -> Reply {
         }
         _ => err(STORAGE, "vault operation failed"),
     }
+}
+
+/// `mcp.read`: one MCP bridge tool. A Squant caller needs the bridge on; the tool runs
+/// its read-only op as the desktop would (closed list, `sentinel_core::mcp_wire`).
+async fn mcp_read(
+    host: &HostInner,
+    role: ClientRole,
+    req: &sentinel_core::mcp_wire::McpReadReq,
+) -> Reply {
+    use sentinel_core::mcp_wire::{
+        McpReadResp, MAX_MCP_RESULT_BYTES, MCP_COMPANY_KINDS, MCP_CONTENT_TRUST, MCP_NOTICE,
+        MCP_TOOLS,
+    };
+    if role == ClientRole::Squant && !host.mcp.enabled() {
+        return err(
+            NOT_AVAILABLE,
+            "the MCP bridge is off: turn it on in Sentinel (MCP)",
+        );
+    }
+    let Ok(tool) = req.validate() else {
+        return err(INVALID_ARGUMENT, "unknown tool or arguments too large");
+    };
+    let started = std::time::Instant::now();
+    let elapsed = || u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    if let Err(retry) = host.mcp.admit() {
+        host.mcp.record(tool.name, RATE_LIMITED, 0, 0);
+        return err(
+            RATE_LIMITED,
+            if retry > 60 {
+                "MCP daily call cap reached; try again later"
+            } else {
+                "MCP call cap reached; wait a minute"
+            },
+        );
+    }
+    let now = host.mcp.now();
+    let served_at = rfc3339(now);
+    let mut args = if req.args_json.trim().is_empty() {
+        serde_json::Map::new()
+    } else {
+        match serde_json::from_str::<serde_json::Value>(&req.args_json) {
+            Ok(serde_json::Value::Object(map)) => map,
+            _ => {
+                host.mcp.record(tool.name, INVALID_ARGUMENT, elapsed(), 0);
+                return err(INVALID_ARGUMENT, "arguments must be a JSON object");
+            }
+        }
+    };
+    let Some(inner_op) = tool.op else {
+        let info = serde_json::json!({
+            "server": "sentinel",
+            "host_version": env!("CARGO_PKG_VERSION"),
+            "now": served_at,
+            "read_only": true,
+            "per_minute": sentinel_core::mcp_wire::MCP_CALLS_PER_MIN,
+            "per_day": sentinel_core::mcp_wire::MCP_CALLS_PER_DAY,
+            "tools": MCP_TOOLS.iter().map(|t| t.name).collect::<Vec<_>>(),
+        });
+        let text = info.to_string();
+        host.mcp.record(
+            tool.name,
+            "ok",
+            elapsed(),
+            u64::try_from(text.len()).unwrap_or(0),
+        );
+        return ok(
+            ControlOp::McpRead,
+            &McpReadResp {
+                tool: tool.name.to_owned(),
+                served_at,
+                as_of: None,
+                content_trust: MCP_CONTENT_TRUST.to_owned(),
+                notice: MCP_NOTICE.to_owned(),
+                result_json: text,
+            },
+        );
+    };
+    if tool.takes_as_of && !args.contains_key("as_of") {
+        args.insert("as_of".into(), serde_json::Value::String(served_at.clone()));
+    }
+    match inner_op {
+        ControlOp::CompanyData => {
+            let kind = args.get("kind").and_then(serde_json::Value::as_str);
+            if !kind.is_some_and(|k| MCP_COMPANY_KINDS.contains(&k)) {
+                host.mcp.record(tool.name, INVALID_ARGUMENT, elapsed(), 0);
+                return err(INVALID_ARGUMENT, "company kind not served over MCP");
+            }
+        }
+        ControlOp::NewsSecurity => {
+            args.entry("limit").or_insert(serde_json::Value::from(20));
+        }
+        ControlOp::MarketBoard => {
+            args.entry("key")
+                .or_insert(serde_json::Value::String("*".into()));
+        }
+        _ => {}
+    }
+    let as_of = args
+        .get("as_of")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned);
+    let inner = serde_json::json!({ "op": inner_op.as_str(), "payload": args }).to_string();
+    // The elevation is deliberate and closed: only the read-only ops of `MCP_TOOLS` run
+    // here, with the desktop's role so they answer exactly what the desktop sees.
+    let reply = Box::pin(dispatch_json(host, ClientRole::Desktop, &inner)).await;
+    let text = match reply.result {
+        Ok(text) => text,
+        Err(e) => {
+            host.mcp.record(tool.name, &e.code, elapsed(), 0);
+            return Reply {
+                result: Err(e),
+                close: false,
+            };
+        }
+    };
+    let result_json = serde_json::from_str::<serde_json::Value>(&text)
+        .ok()
+        .and_then(|v| v.get("payload").cloned())
+        .map(|v| v.to_string())
+        .unwrap_or_default();
+    if result_json.len() > MAX_MCP_RESULT_BYTES {
+        host.mcp.record(tool.name, "RESULT_TOO_LARGE", elapsed(), 0);
+        return err(
+            INVALID_ARGUMENT,
+            "the answer is too large for MCP; narrow the request",
+        );
+    }
+    host.mcp.record(
+        tool.name,
+        "ok",
+        elapsed(),
+        u64::try_from(result_json.len()).unwrap_or(0),
+    );
+    ok(
+        ControlOp::McpRead,
+        &McpReadResp {
+            tool: tool.name.to_owned(),
+            served_at,
+            as_of,
+            content_trust: MCP_CONTENT_TRUST.to_owned(),
+            notice: MCP_NOTICE.to_owned(),
+            result_json,
+        },
+    )
 }
 
 /// Dispatches a JSON `ControlReq`.
@@ -494,6 +638,24 @@ pub(crate) async fn dispatch_json(host: &HostInner, role: ClientRole, json: &str
                 Err(reply) => reply,
             }
         }
+        ControlOp::McpRead => match payload::<sentinel_core::mcp_wire::McpReadReq>(json) {
+            Ok(req) => mcp_read(host, role, &req).await,
+            Err(reply) => reply,
+        },
+        ControlOp::McpManage => match payload::<sentinel_core::mcp_wire::McpManageReq>(json) {
+            Ok(req) => {
+                if req.validate().is_err() {
+                    return err(INVALID_ARGUMENT, "unknown mcp.manage action");
+                }
+                match req.action.as_str() {
+                    "enable" => host.mcp.set_enabled(true).await,
+                    "disable" => host.mcp.set_enabled(false).await,
+                    _ => {}
+                }
+                ok(op, &host.mcp.status())
+            }
+            Err(reply) => reply,
+        },
         ControlOp::VaultUnlock | ControlOp::VaultPutSecret => {
             protocol_error("secret ops need a binary-secret frame")
         }

@@ -70,6 +70,7 @@ pub mod fxmath;
 pub mod kpi;
 pub mod macro_catalog;
 pub mod macro_lab;
+pub mod mcp_wire;
 pub mod news;
 pub mod ohlcv;
 pub mod portfolio_calc;

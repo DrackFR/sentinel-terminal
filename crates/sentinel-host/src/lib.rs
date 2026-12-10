@@ -20,6 +20,7 @@ pub mod ingest;
 pub mod ipc;
 pub mod logging;
 pub mod market;
+pub mod mcp;
 pub mod portfolio;
 #[cfg(sentinel_has_rosetta)]
 pub mod rosetta_host;
