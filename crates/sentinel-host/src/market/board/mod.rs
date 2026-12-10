@@ -23,6 +23,7 @@ pub mod n;
 pub mod optmath;
 pub mod opts;
 pub mod q;
+pub mod s;
 pub mod vxc;
 
 use std::sync::Arc;
@@ -72,6 +73,8 @@ pub struct BoardSources {
     pub n: n::NSources,
     /// Batch Q published factor files (NEFIN-USP, French library).
     pub factors: Option<sentinel_providers::official::factor_files::FactorFiles>,
+    /// Batch S connectors.
+    pub s: s::SSources,
 }
 
 /// The `market.board` service.
@@ -91,6 +94,8 @@ pub struct BoardService {
     pub(crate) n: n::NCaches,
     /// Batch Q factor files, per file.
     pub(crate) factors: Arc<Keyed<sentinel_core::quant::fstats::FactorTable>>,
+    /// Batch S caches.
+    pub(crate) s: s::SCaches,
 }
 
 impl std::fmt::Debug for BoardService {
@@ -124,6 +129,7 @@ impl BoardService {
             dset: k(&clock, SLOW_EVERY),
             n: n::NCaches::new(&clock),
             factors: k(&clock, SLOW_EVERY),
+            s: s::SCaches::new(&clock),
             clock,
             src,
             vault,
@@ -161,6 +167,15 @@ impl BoardService {
             "fg" => self.fg_board(&req, as_of).await,
             "fama" => self.fama_board(&req, as_of).await,
             "nefin" => self.nefin_board(&req, as_of).await,
+            "swap" => self.swap_board(&req, as_of).await,
+            "bond" => self.bond_board(&req, as_of).await,
+            "td" => self.td_board(&req, as_of).await,
+            "deb" => self.deb_board(&req, as_of).await,
+            "auct" => self.auct_board(&req, as_of).await,
+            "cred" => self.cred_board(&req, as_of).await,
+            "crpr" => self.crpr_board(&req, as_of).await,
+            "termp" => self.termp_board(&req, as_of).await,
+            "trace" => self.trace_board(&req, as_of).await,
             _ => Err((INVALID_ARGUMENT, "unsupported board")),
         }
     }

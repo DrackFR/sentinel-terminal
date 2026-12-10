@@ -1,13 +1,15 @@
 // GC (yield curves) and WIRP (implied policy path), SPEC-0021 A6. Both read `rates.curves` from the
 // host (`market.rates`): US Treasuries from FRED (BYOK) with a personal-use TradingView fallback, the
 // Brazil curve from DI1 futures (personal use); WIRP from DI1 / fed funds futures (market-implied) and
-// the BCB Focus Selic survey. A missing value shows "—" with its reason; nothing is invented.
+// the BCB Focus Selic survey. A missing value shows "—" with its reason; nothing is invented. GC BR also shows the
+// B3 swap curves (pré, real DI × IPCA, implied inflation) of `board.swap` key `CURVE` (official, keyless; batch S).
 import type { WidgetMountContext } from "../../registry/contracts";
 import { DataTable, type Column } from "../../ui/DataTable";
 import { DASH, fmtNumber } from "../../ui/format";
 import { Segmented } from "../../ui/Segmented";
 import { Select } from "../../ui/Select";
 import { h } from "../../ui/types";
+import { decodeBoard, queryBoard, type BoardAnswer, type BoardRow } from "../board/data";
 import { createMonitorFrame, createPoller, hostCode } from "../monitors/shared/panel";
 import {
   DATASET_RATES,
@@ -76,6 +78,8 @@ export function mountRates(container: HTMLElement, ctx: WidgetMountContext): { u
   let region: Region = ctx.modifier?.toUpperCase() === "US" ? "US" : ctx.modifier?.toUpperCase() === "BR" ? "BR" : wirp ? "BR" : "US";
   let compare = "1M";
   let data: Rates | null = null;
+  /** GC BR: the B3 swap curves (null when not asked, failed or not a curve answer). */
+  let swap: BoardAnswer | null = null;
   let error: string | null = null;
   let unmounted = false;
   let seq = 0;
@@ -118,14 +122,54 @@ export function mountRates(container: HTMLElement, ctx: WidgetMountContext): { u
   const key = (): RatesKey => `${code}.${region}` as RatesKey;
 
   let table: { el: HTMLElement; destroy(): void } | null = null;
+  let swapTable: { destroy(): void } | null = null;
   const clearTable = (): void => {
     table?.destroy();
     table = null;
+    swapTable?.destroy();
+    swapTable = null;
   };
+
+  /** The B3 swap section of GC BR: pré / real / breakeven chart and vertex table. */
+  function swapSection(a: BoardAnswer): HTMLElement {
+    const box = h("div", "mkt-swap");
+    box.dataset["role"] = "b3-swap";
+    const head = h("div", "mkt-swap__head");
+    head.textContent = `B3 swap curves${a.notes["session"] !== undefined ? ` (${a.notes["session"]})` : ""}: pré, real (DI × IPCA), implied inflation, % p.a. 252`;
+    const val = (x: BoardRow, k: string): number | null => (typeof x[k] === "number" ? (x[k] as number) : null);
+    const line = (id: string, k: string, dashed: boolean): { id: string; dashed: boolean; points: { x: number; y: number }[] } => ({
+      id,
+      dashed,
+      points: a.rows.flatMap((x) => {
+        const y = val(x, k);
+        const yr = val(x, "years");
+        return y === null || yr === null ? [] : [{ x: yr, y }];
+      }),
+    });
+    const svg = curveSvg([line("pre", "pre", false), line("real", "real", false), line("bei", "bei", true)]);
+    const cols: Column<BoardRow>[] = [
+      { id: "years", header: "Years", align: "right", value: (x) => pct(val(x, "years"), 2) },
+      { id: "dc", header: "Days", align: "right", value: (x) => pct(val(x, "dc"), 0) },
+      { id: "pre", header: "Pré", align: "right", value: (x) => pct(val(x, "pre"), 3) },
+      { id: "real", header: "Real", align: "right", value: (x) => pct(val(x, "real"), 3) },
+      { id: "bei", header: "Breakeven", align: "right", value: (x) => pct(val(x, "bei"), 3) },
+    ];
+    const t = DataTable<BoardRow>({ columns: cols, rows: a.rows, rowKey: (x) => String(x["dc"]), size: "xs" });
+    swapTable = t;
+    box.append(head, svg, t.el);
+    return box;
+  }
 
   function renderGc(r: Rates): void {
     const rows = curveRows(r);
     const latest = r.curves.find((c) => c.id === "latest");
+    const b3 = region === "BR" && swap !== null && swap.rows.length > 0 ? swap : null;
+    if (rows.length === 0 && b3 !== null) {
+      frame.showEmpty(null);
+      frame.content.replaceChildren(swapSection(b3));
+      frame.setDetail(`DI1 futures: ${reasonWords(latest?.reason ?? null)} · B3 swaps: ${b3.source ?? DASH}`);
+      return;
+    }
     if (rows.length === 0 && latest?.reason === "NOT_KNOWN_AS_OF") {
       frame.showEmpty({ lead: "Loading…", rest: "The first answer is on its way." });
       return;
@@ -158,7 +202,8 @@ export function mountRates(container: HTMLElement, ctx: WidgetMountContext): { u
     const t = DataTable<CurveRow>({ columns: cols, rows, rowKey: (x) => x.label, size: "xs" });
     table = t;
     frame.content.replaceChildren(svg, t.el);
-    const unit = region === "BR" ? "DI1 futures, % p.a." : "Treasury yields, %";
+    if (b3 !== null) frame.content.append(swapSection(b3));
+    const unit = region === "BR" ? `DI1 futures, % p.a.${b3 !== null ? " · B3 swaps" : ""}` : "Treasury yields, %";
     frame.setDetail(`${unit} · ${latest?.source ?? DASH}${cmp !== undefined && cmp.points.length === 0 ? ` · ${COMPARE_LABEL[compare]}: ${reasonWords(cmp.reason)}` : ""}`);
   }
 
@@ -231,6 +276,16 @@ export function mountRates(container: HTMLElement, ctx: WidgetMountContext): { u
         if (unmounted || mine !== seq || k !== key()) return false;
         data = decodeRates(buf);
         error = null;
+        swap = null;
+        if (!wirp && region === "BR") {
+          try {
+            const a = decodeBoard(await queryBoard(ctx.dataHub, "swap", "CURVE", "curve", {}, Date.now()));
+            if (unmounted || mine !== seq || k !== key()) return false;
+            swap = a.table === "curve" && a.columns.includes("pre") ? a : null;
+          } catch {
+            swap = null;
+          }
+        }
       } catch (err) {
         if (unmounted || mine !== seq) return false;
         error = hostCode(err);

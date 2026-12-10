@@ -69,8 +69,11 @@ pub mod kpi;
 pub mod macro_catalog;
 pub mod news;
 pub mod ohlcv;
+pub mod portfolio_calc;
+pub mod portfolio_wire;
 pub mod provider;
 pub mod quant;
+pub mod rates_br;
 pub mod registry;
 pub mod returns;
 pub mod rosetta;
@@ -166,6 +169,6 @@ mod reexport_tests {
             FreshnessBadge::LIVE_MAX
         );
         assert_eq!(StreamDataset::ALL.len(), 4);
-        assert_eq!(sentinel_core::command_status::PROMOTIONS.len(), 147);
+        assert_eq!(sentinel_core::command_status::PROMOTIONS.len(), 165);
     }
 }

@@ -365,6 +365,7 @@ impl HostRuntimeBuilder {
         ));
         // Batch F: user state, settings, alerts (personal-use quotes) and the finder.
         let utility_yahoo = market_yahoo.clone();
+        let portfolio_yahoo = market_yahoo.clone();
         // Equities batch C: the same personal-use connectors (one limiter each).
         let equity = Arc::new(crate::market::equity::EquityService::new(
             Arc::clone(&clock),
@@ -598,6 +599,45 @@ impl HostRuntimeBuilder {
                             sentinel_providers::official::factor_files::FRENCH_BASE,
                         ),
                     ),
+                    s: {
+                        use sentinel_providers::official::{
+                            b3_swap, debentures, finra_trace, sovereign_ratings, ust_auctions,
+                        };
+                        crate::market::board::s::SSources {
+                            swap: Some(b3_swap::B3Swap::new(
+                                polite("b3 swap limiter")?,
+                                b3_swap::B3_SWAP_URL,
+                            )),
+                            deb: Some(debentures::Debentures::new(
+                                polite("anbima limiter")?,
+                                debentures::ANBIMA_DEB_BASE,
+                                debentures::SND_URL,
+                            )),
+                            bcb: Some(
+                                sentinel_providers::official::bcb::Bcb::new(
+                                    macro_gateway("bcb")?,
+                                    sentinel_providers::official::bcb::BcbConfig::default(),
+                                )
+                                .map_err(|_| HostError::Internal("bcb connector"))?
+                                .with_clock(Arc::new(
+                                    crate::clock::ProviderClock(Arc::clone(&clock)),
+                                )),
+                            ),
+                            ust: Some(ust_auctions::UstAuctions::new(
+                                polite("fiscal data limiter")?,
+                                ust_auctions::AUCTIONS_URL,
+                            )),
+                            finra: Some(finra_trace::FinraTrace::new(
+                                polite("finra limiter")?,
+                                finra_trace::TRACE_MONTHLY,
+                            )),
+                            wiki: Some(sovereign_ratings::SovereignRatings::new(
+                                polite("wikipedia limiter")?,
+                                sovereign_ratings::WIKIPEDIA_API,
+                            )),
+                            fred: Some(macro_gateway(crate::ingest::macro_sync::FRED_ALFRED)?),
+                        }
+                    },
                 },
                 Arc::clone(&vault),
             ))
@@ -761,6 +801,19 @@ impl HostRuntimeBuilder {
             macro_us,
             macro_watermarks,
         }));
+        // `portfolio.*` (parity batch R): the user's ledger and research documents in the
+        // state store; prices from brapi Pro (registry limiter) and, while personal-use
+        // sources are on, Yahoo.
+        let portfolio = Arc::new(crate::portfolio::PortfolioService::new(
+            Arc::clone(&clock),
+            state.clone(),
+            crate::portfolio::prices::PriceSources {
+                brapi: Some(registry_gateway("brapi")?),
+                brapi_base: None,
+                yahoo: portfolio_yahoo,
+            },
+            Arc::clone(&vault),
+        ));
         let tools = Arc::new(crate::tools::ToolsService::new(
             Arc::clone(&clock),
             state.clone(),
@@ -798,6 +851,7 @@ impl HostRuntimeBuilder {
             prediction,
             events_svc,
             funds,
+            portfolio,
             board,
             security_news,
             #[cfg(all(sentinel_has_global, sentinel_has_rosetta))]
@@ -880,6 +934,7 @@ pub struct HostInner {
     pub(crate) prediction: Arc<crate::market::prediction::PredictionService>,
     pub(crate) events_svc: Arc<crate::market::events::EventsService>,
     pub(crate) funds: Arc<crate::market::funds::FundsService>,
+    pub(crate) portfolio: Arc<crate::portfolio::PortfolioService>,
     #[cfg(all(sentinel_has_global, sentinel_has_rosetta))]
     pub(crate) company: Arc<crate::company::CompanyService>,
     pub(crate) board: Arc<crate::market::board::BoardService>,

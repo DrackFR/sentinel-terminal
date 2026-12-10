@@ -10,7 +10,9 @@ export type Board =
   // Batch N (widgets/boardn).
   | "setor" | "mna" | "ratg" | "banks" | "govc" | "co2" | "attn"
   // Batch Q (widgets/quantq).
-  | "fama" | "nefin";
+  | "fama" | "nefin"
+  // Batch S (widgets/boards).
+  | "swap" | "bond" | "td" | "deb" | "auct" | "cred" | "crpr" | "termp" | "trace";
 
 export const datasetOf = (board: Board): string => `board.${board}`;
 
