@@ -14,16 +14,16 @@
 
 .co-input {
   min-width: 140px;
-  background: var(--bg-input, transparent);
+  background: var(--bg);
   color: inherit;
-  border: 1px solid var(--border, currentColor);
+  border: 1px solid var(--line);
   padding: 1px 6px;
 }
 
 .co-select {
-  background: var(--bg-input, transparent);
+  background: var(--bg);
   color: inherit;
-  border: 1px solid var(--border, currentColor);
+  border: 1px solid var(--line);
 }
 
 .co-block__title {
@@ -61,7 +61,7 @@
 }
 
 .co--embedded {
-  border-top: 1px solid var(--border, transparent);
+  border-top: 1px solid var(--line);
 }
 
 /* Batch O: valuation pack. */
@@ -76,7 +76,7 @@
   gap: 4px;
   align-items: center;
   padding: 4px 8px;
-  border-bottom: 1px solid var(--border, transparent);
+  border-bottom: 1px solid var(--line);
 }
 
 .co-form__status {
@@ -84,9 +84,9 @@
 }
 
 .co-button {
-  background: var(--bg-input, transparent);
+  background: var(--bg);
   color: inherit;
-  border: 1px solid var(--border, currentColor);
+  border: 1px solid var(--line);
   padding: 0 8px;
   cursor: pointer;
 }

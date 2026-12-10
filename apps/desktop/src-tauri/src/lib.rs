@@ -66,6 +66,7 @@ macro_rules! with_control_commands {
                 commands::windows::redock_panel,
                 commands::windows::show_main_window,
                 commands::windows::broadcast_link_group,
+                commands::windows::broadcast_appearance,
                 commands::windows::snap_detached_window,
                 commands::windows::quit_app,
             ]
@@ -343,7 +344,7 @@ mod tests {
             registered_command_names().len(),
             control.len() + binary.len()
         );
-        assert_eq!(control.len(), 34);
+        assert_eq!(control.len(), 35);
     }
 
     #[test]

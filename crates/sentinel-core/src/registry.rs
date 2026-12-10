@@ -972,7 +972,7 @@ pub struct Nsig;
 )]
 pub struct Alrt;
 
-#[sentinel_cmd(code = "QNT", domain = "SQuantAiCockpit", status = "Implemented")]
+#[sentinel_cmd(code = "QNT", domain = "SQuantAiCockpit", status = "Planned")]
 pub struct Qnt;
 
 #[sentinel_cmd(code = "WIDGETS", domain = "SQuantAiCockpit", status = "Planned")]

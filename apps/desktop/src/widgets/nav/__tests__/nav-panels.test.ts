@@ -203,7 +203,8 @@ describe("SET", () => {
     mountSettingsWith(el, { commandCode: "SET" }, api, { retryMs: 1 });
     await flush();
     expect(el.textContent).toContain("C:/tmp/sentinel-data");
-    expect(el.textContent).toContain("UI 2.0 dark");
+    expect(el.textContent).toContain("Colour theme");
+    expect(el.textContent).toContain("Dark (v2)");
     const sw = el.querySelector<HTMLElement>("[role='switch'], input[type='checkbox'], button[aria-checked]");
     expect(sw).not.toBeNull();
     sw?.click();

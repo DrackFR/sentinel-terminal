@@ -265,6 +265,14 @@ export const commands = {
 	 */
 	broadcastLinkGroup: (event: LinkGroupEventDto) => typedError<null, IpcError>(__TAURI_INVOKE("broadcast_link_group", { event })),
 	/**
+	 *  Broadcasts an appearance change (theme, fonts, widget style) from Rust to every open window (Rule S4).
+	 * 
+	 *  # Errors
+	 * 
+	 *  [`IpcError::InvalidArgument`] if the event fields fail validation.
+	 */
+	broadcastAppearance: (event: AppearanceEventDto) => typedError<null, IpcError>(__TAURI_INVOKE("broadcast_appearance", { event })),
+	/**
 	 *  Magnetically snaps detached window `id` to its monitor edges and peer detached windows.
 	 * 
 	 *  # Errors
@@ -282,6 +290,16 @@ export const commands = {
 };
 
 /* Types */
+/**
+ *  Cross-window appearance event owned by Rust (Rule S4): the sender's window label, the new prefs (the host
+ *  already holds them in `user.state`) and whether a font file changed (receivers reload their font faces).
+ */
+export type AppearanceEventDto = {
+	sourceWindow: string,
+	prefsJson: string,
+	fontsChanged?: boolean,
+};
+
 /**  Boot health snapshot returned to the WebView by [`boot_health`]. */
 export type BootHealth = {
 	/**  Desktop shell version (`CARGO_PKG_VERSION`). */

@@ -70,15 +70,19 @@ describe("registerFonts", () => {
     return { doc, added };
   }
 
-  it("adds exactly 6 faces named Inter, Inter Tight and Unbounded from the six package files", async () => {
+  it("adds exactly 8 faces named JetBrains Mono, Inter, Inter Tight and Unbounded from the eight package files", async () => {
     StubFace.made = [];
     vi.stubGlobal("FontFace", StubFace);
     const { doc, added } = stubDoc();
     await registerFonts(doc);
-    expect(added).toHaveLength(6);
+    expect(added).toHaveLength(8);
     expect(new Set(added.map((f) => f.family))).toEqual(new Set(FONT_FAMILIES));
-    expect(added.map((f) => f.family)).toEqual(["Inter", "Inter", "Inter Tight", "Inter Tight", "Unbounded", "Unbounded"]);
+    expect(added.map((f) => f.family)).toEqual([
+      "JetBrains Mono", "JetBrains Mono", "Inter", "Inter", "Inter Tight", "Inter Tight", "Unbounded", "Unbounded",
+    ]);
     const files = [
+      "jetbrains-mono-latin-wght-normal.woff2",
+      "jetbrains-mono-latin-ext-wght-normal.woff2",
       "inter-latin-wght-normal.woff2",
       "inter-latin-ext-wght-normal.woff2",
       "inter-tight-latin-wght-normal.woff2",
@@ -90,7 +94,7 @@ describe("registerFonts", () => {
       expect(f.source).toContain(files[i]);
       expect(f.source).toContain('format("woff2")');
       expect(f.descriptors.display).toBe("block");
-      expect(f.descriptors.weight).toBe(f.family === "Unbounded" ? "200 900" : "100 900");
+      expect(f.descriptors.weight).toBe(f.family === "Unbounded" ? "200 900" : f.family === "JetBrains Mono" ? "100 800" : "100 900");
       expect(f.descriptors.unicodeRange).toMatch(/^U\+/);
     });
     for (const face of FONT_FACES) {
@@ -100,7 +104,7 @@ describe("registerFonts", () => {
   });
 
   it("each font package declares the OFL-1.1 license", () => {
-    for (const pkg of ["inter", "inter-tight", "unbounded"]) {
+    for (const pkg of ["jetbrains-mono", "inter", "inter-tight", "unbounded"]) {
       const json = JSON.parse(read(new URL(`apps/desktop/node_modules/@fontsource-variable/${pkg}/package.json`, repoRoot))) as {
         license: string;
       };
@@ -138,7 +142,7 @@ describe("registerFonts", () => {
     vi.stubGlobal("FontFace", BadFace);
     await expect(registerFonts(stubDoc().doc)).resolves.toBeUndefined();
     const fontLogs = recentLogs().filter((r) => r.scope === "fonts");
-    expect(fontLogs.length).toBe(3);
+    expect(fontLogs.length).toBe(4);
     for (const r of fontLogs) {
       expect(Object.keys(r.fields)).toEqual(["family"]);
     }

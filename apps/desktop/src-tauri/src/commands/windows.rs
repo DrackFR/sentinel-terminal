@@ -6,9 +6,10 @@ use crate::ipc_error::IpcError;
 use crate::state::AppState;
 use crate::windows::{
     collect_monitors, emit_detached_changed, ensure_main_window, is_detached_label,
-    persist_current, snap_now, spawn_detached_window, validate_link_group_event,
-    window_title_for_panel, DetachedPanelDto, DetachedWindowDto, LinkGroupEventDto, WindowRectDto,
-    EVENT_LINK_GROUP, EVENT_REDOCK_PANEL, MAIN_WINDOW_LABEL,
+    persist_current, snap_now, spawn_detached_window, validate_appearance_event,
+    validate_link_group_event, window_title_for_panel, AppearanceEventDto, DetachedPanelDto,
+    DetachedWindowDto, LinkGroupEventDto, WindowRectDto, EVENT_APPEARANCE, EVENT_LINK_GROUP,
+    EVENT_REDOCK_PANEL, MAIN_WINDOW_LABEL,
 };
 
 fn checked_detached_id(id: &str) -> Result<&str, IpcError> {
@@ -161,6 +162,22 @@ pub fn broadcast_link_group<R: Runtime>(
 ) -> Result<(), IpcError> {
     let valid = validate_link_group_event(&event)?;
     let _ = app.emit(EVENT_LINK_GROUP, &valid);
+    Ok(())
+}
+
+/// Broadcasts an appearance change (theme, fonts, widget style) from Rust to every open window (Rule S4).
+///
+/// # Errors
+///
+/// [`IpcError::InvalidArgument`] if the event fields fail validation.
+#[tauri::command]
+#[specta::specta]
+pub fn broadcast_appearance<R: Runtime>(
+    app: AppHandle<R>,
+    event: AppearanceEventDto,
+) -> Result<(), IpcError> {
+    validate_appearance_event(&event)?;
+    let _ = app.emit(EVENT_APPEARANCE, &event);
     Ok(())
 }
 

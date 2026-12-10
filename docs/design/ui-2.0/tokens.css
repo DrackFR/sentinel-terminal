@@ -1,93 +1,132 @@
 /*
- * Sentinel UI 2.0 — design tokens (Architect, 2026-12-07).
- * Visual language inspired by the "terafab" design reference (devdojo.com/inspiration/terafab):
- * black ground, featherweight Inter Tight figures, Inter UI, 1px hairlines, a single cool accent
- * used as a tiny glow, 2px radii, no shadows, no gradients. Inspiration only: no brand names,
- * logos or copy. Density follows a professional market terminal (11-12px data, compact rows).
+ * Sentinel UI 2.0 design tokens, v2 look (owner-approved proposal, 2026-12-10): black ground, #121212 panels,
+ * grey table heads, one monospaced family (JetBrains Mono) with tabular figures, muted green/red, colour-coded tags
+ * (identifier grey, country green, asset class blue, function amber). Supersedes the 2026-12-07 Inter look.
  *
- * This file is the single source of truth. The desktop app (SPEC-0020) copies it verbatim into
- * apps/desktop/src/styles/tokens.css. Components never use raw hex values.
+ * This file is the single source of truth. The desktop app copies it (from :root on) into
+ * apps/desktop/src/styles/tokens.css. Components never use raw hex values. Themes other than the default dark one
+ * are html[data-theme] blocks; user themes are inline overrides of the same tokens (appearance/derive.ts).
  */
 
 /* Self-hosted fonts (SIL OFL 1.1). Prototype: ./fonts/. App: @fontsource-variable packages. */
-@font-face { font-family: "Inter Tight"; src: url("./fonts/InterTight-Variable.woff2") format("woff2"); font-weight: 100 900; font-display: block; }
+@font-face { font-family: "JetBrains Mono"; src: url("./fonts/JetBrainsMono-Variable.woff2") format("woff2"); font-weight: 100 800; font-display: block; }
 @font-face { font-family: "Inter"; src: url("./fonts/Inter-Variable.woff2") format("woff2"); font-weight: 100 900; font-display: block; }
-@font-face { font-family: "Unbounded"; src: url("./fonts/Unbounded-Variable.woff2") format("woff2"); font-weight: 200 900; font-display: block; }
 
 :root {
   color-scheme: dark;
 
-  /* ---- Ground & surfaces ---- */
-  --bg: #000000;                 /* page ground, canvas, chart background */
-  --surface: #0a0a0b;            /* panel body, menus, command palette */
-  --surface-2: #111113;          /* panel header, toolbar, table header, row hover */
-  --surface-3: #18181b;          /* pressed / selected row, input fill on focus */
-  --glass: rgba(237, 237, 238, 0.06);      /* quiet fills (chips, segmented controls) */
-  --glass-hover: rgba(237, 237, 238, 0.10);
-  --glass-strong: rgba(237, 237, 238, 0.14); /* secondary button */
-  --glass-strong-hover: rgba(237, 237, 238, 0.22);
+  /* ---- Colours: the v2 dark theme (owner-approved proposal, 2026-12-10). The first block is the editable base
+     (Settings > Appearance > Colours); the second is derived from it (apps/desktop/src/appearance/derive.ts). ---- */
+  --bg: #000000;
+  --surface: #121212;
+  --surface-2: #1c1c1c;
+  --line: #262626;
+  --text: #e8e8e8;
+  --text-muted: #8f8f8f;
+  --up: #55b98a;
+  --down: #ee5c63;
+  --accent: #6f9cf5;
+  --select: #2f6fe0;
+  --active: #2b7a54;
+  --highlight: #c4502b;
+  --warn: #f2a541;
+  --tag-t: #ececec;
+  --tag-c: #6fd59f;
+  --tag-a: #8cb5ff;
+  --tag-f: #f4a943;
+  --heat-up: #317757;
+  --heat-down: #b53039;
+  --surface-3: #262626;
+  --glass: rgba(232, 232, 232, 0.06);
+  --glass-hover: rgba(232, 232, 232, 0.10);
+  --glass-strong: rgba(232, 232, 232, 0.14);
+  --glass-strong-hover: rgba(232, 232, 232, 0.22);
+  --line-soft: #202020;
+  --line-strong: #363636;
+  --text-strong: #ffffff;
+  --text-faint: #5f5f5f;
+  --text-ghost: #393939;
+  --accent-dim: rgba(111, 156, 245, 0.18);
+  --accent-line: rgba(111, 156, 245, 0.55);
+  --glow: 0 0 5px rgba(111, 156, 245, 0.38);
+  --up-fill: rgba(85, 185, 138, 0.16);
+  --down-fill: rgba(238, 92, 99, 0.16);
+  --up-fill-strong: rgba(85, 185, 138, 0.34);
+  --down-fill-strong: rgba(238, 92, 99, 0.34);
+  --heat-0: #3a3a3a;
+  --heat-p1: #365949;
+  --heat-p2: #336850;
+  --heat-p3: #317757;
+  --heat-n1: #78353a;
+  --heat-n2: #963339;
+  --heat-n3: #b53039;
+  --tag-t-bg: #1d1d1d;
+  --tag-t-line: #4a4a4a;
+  --tag-c-bg: #10281b;
+  --tag-c-line: #2b6a47;
+  --tag-a-bg: #101e37;
+  --tag-a-line: #2e4f8a;
+  --tag-f-bg: #2e1e07;
+  --tag-f-line: #7d5415;
+  --series-1: #6f9cf5;
+  --link-a: #6f9cf5;
 
-  /* ---- Hairlines (always 1px) ---- */
-  --line: rgba(237, 237, 238, 0.12);         /* default divider, panel border */
-  --line-soft: rgba(237, 237, 238, 0.07);    /* table row separators, chart grid */
-  --line-strong: rgba(237, 237, 238, 0.22);  /* focused panel border, input border hover */
-
-  /* ---- Text ladder ---- */
-  --text-strong: #ffffff;                    /* headline figures, active tab, focused values */
-  --text: #ededee;                           /* primary values */
-  --text-muted: rgba(237, 237, 238, 0.62);   /* labels, secondary, dimmed continuation */
-  --text-faint: rgba(237, 237, 238, 0.40);   /* metadata, inactive rows, axis labels */
-  --text-ghost: rgba(237, 237, 238, 0.24);   /* placeholders, disabled */
-
-  /* ---- The single accent ---- */
-  --accent: #78aaff;                                   /* focus, selection, links, live dot */
-  --accent-dim: rgba(120, 170, 255, 0.14);             /* selection fill */
-  --accent-line: rgba(120, 170, 255, 0.45);            /* focus ring, active underline */
-  --glow: 0 0 5px rgba(120, 170, 255, 0.38);           /* the only shadow in the system */
-
-  /* ---- Market semantics (muted, never neon) ---- */
-  --up: #4cc38a;
-  --down: #e5484d;
-  --up-fill: rgba(76, 195, 138, 0.16);
-  --down-fill: rgba(229, 72, 77, 0.16);
-  --up-fill-strong: rgba(76, 195, 138, 0.34);
-  --down-fill-strong: rgba(229, 72, 77, 0.34);
-  --warn: #d6a64a;               /* STALE, delayed "*", human checkpoint */
+  /* v2 short names (proposal) as aliases of the canonical tokens. */
+  --pn: var(--surface);
+  --th: var(--surface-2);
+  --ink: var(--text);
+  --mut: var(--text-muted);
+  --fnt: var(--text-faint);
+  --dn: var(--down);
+  --amb: var(--warn);
+  --blu: var(--select);
+  --grn: var(--active);
+  --hl: var(--highlight);
   --ai: var(--accent);           /* AI provenance markers reuse the accent */
 
-  /* Heatmap ramp (diverging, 7 steps) */
-  --heat-n3: #5c1f22; --heat-n2: #7d2a2e; --heat-n1: #3a1c1e;
-  --heat-0: #161618;
-  --heat-p1: #16301f; --heat-p2: #1d5236; --heat-p3: #23704a;
-
-  /* Categorical series palette (muted, ordered; accent first) */
-  --series-1: #78aaff; --series-2: #ededee; --series-3: #e3c07b; --series-4: #7fd1b9;
+  /* Categorical series palette (series-1 is the accent) and link groups (link-a is the accent). */
+  --series-2: #e8e8e8; --series-3: #e3c07b; --series-4: #7fd1b9;
   --series-5: #e58fa0; --series-6: #b59cff; --series-7: #f0a36b; --series-8: #93a7bb;
+  --link-b: #e3c07b; --link-c: #7fd1b9; --link-d: #e58fa0;
 
-  /* Link-group colors (panel linking, like A/B/C groups) */
-  --link-a: #78aaff; --link-b: #e3c07b; --link-c: #7fd1b9; --link-d: #e58fa0;
-
-  /* ---- Typography ---- */
-  --font-display: "Inter Tight", "Inter", "Helvetica Neue", Arial, sans-serif; /* figures, titles */
-  --font-ui: "Inter", system-ui, -apple-system, "Segoe UI", Arial, sans-serif;  /* everything else */
-  --font-chip: "Unbounded", "Inter", sans-serif;                                /* tiny codes only */
-  --numeric: tabular-nums;      /* every number uses Inter with tabular figures; no monospace face */
+  /* ---- Typography: font roles (Settings > Appearance > Fonts). The app sets --font-<role> on <html> to the
+     user's family followed by a comma (or nothing), so an unset role falls through: body to the bundled
+     mono stack, every other role to body. ---- */
+  --font-body: ;
+  --font-head: ;
+  --font-num: ;
+  --font-cmd: ;
+  --font-fixed: ;
+  --font-prose: ;
+  --stack-base: "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --stack-body: var(--font-body) var(--stack-base);
+  --stack-head: var(--font-head) var(--stack-body);
+  --stack-num: var(--font-num) var(--stack-body);
+  --stack-cmd: var(--font-cmd) var(--stack-body);
+  --stack-fixed: var(--font-fixed) var(--font-body) var(--stack-base);
+  --stack-prose: var(--font-prose) var(--stack-body);
+  /* Historic names used by every component: default text, figures, code chips. */
+  --font-ui: var(--stack-body);
+  --font-display: var(--stack-num);
+  --font-chip: var(--stack-head);
+  --numeric: tabular-nums;
 
   --fs-micro: 10px;   /* chip codes, axis ticks */
   --fs-label: 11px;   /* labels, table headers, eyebrows (uppercase, +0.06em) */
+  --fs-title: 11.5px; /* panel titles (uppercase, +0.06em) */
   --fs-data: 12px;    /* table cells, values, menu items, tabs */
   --fs-ui: 12.5px;    /* inputs, command line */
-  --fs-title: 13px;   /* panel titles (Inter 500) */
-  --fs-h3: 18px;      /* section figures (Inter Tight 300, -0.02em) */
-  --fs-h2: 28px;      /* hero stat in a panel (Inter Tight 300, -0.03em) */
-  --fs-h1: 44px;      /* full-screen function hero (Inter Tight 300, -0.035em) */
+  --fs-cmd: 14px;     /* command line tags */
+  --fs-h3: 17px;      /* section figures */
+  --fs-h2: 21px;      /* hero stat in a panel */
+  --fs-h1: 36px;      /* full-screen function hero */
   --lh-data: 1.35;
-  --track-display: -0.03em;
+  --track-display: -0.01em;
   --track-eyebrow: 0.06em;
 
-  /* ---- Geometry ---- */
-  --radius: 2px;      /* buttons, inputs, chips, panels */
-  --radius-md: 4px;   /* media frames, cards */
+  /* ---- Geometry (Settings > Appearance > Corners sets the radii) ---- */
+  --radius: 2px;      /* buttons, inputs, panels */
+  --radius-md: 3px;   /* tag chips, media frames, cards */
   --space-1: 2px; --space-2: 4px; --space-3: 6px; --space-4: 8px; --space-5: 12px;
   --space-6: 16px; --space-7: 24px; --space-8: 36px;
   --row-h: 20px;      /* dense table row */
@@ -104,6 +143,235 @@
   --dur-slow: 600ms;
 }
 
+/* ---- Built-in alternative themes (html[data-theme]); user themes are inline overrides of the same tokens. ---- */
+:root[data-theme="classic"] {
+  --bg: #000000;
+  --surface: #0a0a0b;
+  --surface-2: #111113;
+  --line: #2a2a2b;
+  --text: #ededee;
+  --text-muted: #9a9a9b;
+  --up: #4cc38a;
+  --down: #e5484d;
+  --accent: #78aaff;
+  --select: #2c4a7a;
+  --active: #1d5236;
+  --highlight: #7d2a2e;
+  --warn: #d6a64a;
+  --tag-t: #ededee;
+  --tag-c: #7fd1b9;
+  --tag-a: #78aaff;
+  --tag-f: #e3c07b;
+  --heat-up: #23704a;
+  --heat-down: #7d2a2e;
+  --surface-3: #1c1c1e;
+  --glass: rgba(237, 237, 238, 0.06);
+  --glass-hover: rgba(237, 237, 238, 0.10);
+  --glass-strong: rgba(237, 237, 238, 0.14);
+  --glass-strong-hover: rgba(237, 237, 238, 0.22);
+  --line-soft: #202021;
+  --line-strong: #3a3a3b;
+  --text-strong: #ffffff;
+  --text-faint: #666666;
+  --text-ghost: #3e3e3e;
+  --accent-dim: rgba(120, 170, 255, 0.18);
+  --accent-line: rgba(120, 170, 255, 0.55);
+  --glow: 0 0 5px rgba(120, 170, 255, 0.38);
+  --up-fill: rgba(76, 195, 138, 0.16);
+  --down-fill: rgba(229, 72, 77, 0.16);
+  --up-fill-strong: rgba(76, 195, 138, 0.34);
+  --down-fill-strong: rgba(229, 72, 77, 0.34);
+  --heat-0: #3b3b3c;
+  --heat-p1: #2f5643;
+  --heat-p2: #296347;
+  --heat-p3: #23704a;
+  --heat-n1: #5c3335;
+  --heat-n2: #6d2e32;
+  --heat-n3: #7d2a2e;
+  --tag-t-bg: #212121;
+  --tag-t-line: #6b6b6b;
+  --tag-c-bg: #121d1a;
+  --tag-c-line: #395e53;
+  --tag-a-bg: #111824;
+  --tag-a-line: #364d73;
+  --tag-f-bg: #201b11;
+  --tag-f-line: #665637;
+  --series-1: #78aaff;
+  --link-a: #78aaff;
+}
+
+:root[data-theme="amber"] {
+  --bg: #000000;
+  --surface: #0d0a05;
+  --surface-2: #1a1409;
+  --line: #33270f;
+  --text: #f5b754;
+  --text-muted: #a07a3a;
+  --up: #8fd16a;
+  --down: #ff6a4d;
+  --accent: #ffcc66;
+  --select: #7a5310;
+  --active: #5c4a12;
+  --highlight: #a8481f;
+  --warn: #ffd27a;
+  --tag-t: #f5d9a8;
+  --tag-c: #9fd67a;
+  --tag-a: #ffcc66;
+  --tag-f: #ff9d3a;
+  --heat-up: #4f7a26;
+  --heat-down: #a8401f;
+  --surface-3: #251c0d;
+  --glass: rgba(245, 183, 84, 0.06);
+  --glass-hover: rgba(245, 183, 84, 0.10);
+  --glass-strong: rgba(245, 183, 84, 0.14);
+  --glass-strong-hover: rgba(245, 183, 84, 0.22);
+  --line-soft: #281e0c;
+  --line-strong: #433315;
+  --text-strong: #ffffff;
+  --text-faint: #6a5126;
+  --text-ghost: #403117;
+  --accent-dim: rgba(255, 204, 102, 0.18);
+  --accent-line: rgba(255, 204, 102, 0.55);
+  --glow: 0 0 5px rgba(255, 204, 102, 0.38);
+  --up-fill: rgba(143, 209, 106, 0.16);
+  --down-fill: rgba(255, 106, 77, 0.16);
+  --up-fill-strong: rgba(143, 209, 106, 0.34);
+  --down-fill-strong: rgba(255, 106, 77, 0.34);
+  --heat-0: #3d2e15;
+  --heat-p1: #46541e;
+  --heat-p2: #4b6722;
+  --heat-p3: #4f7a26;
+  --heat-n1: #73371a;
+  --heat-n2: #8d3c1d;
+  --heat-n3: #a8401f;
+  --tag-t-bg: #221e18;
+  --tag-t-line: #6e624c;
+  --tag-c-bg: #161e11;
+  --tag-c-line: #486037;
+  --tag-a-bg: #241d0e;
+  --tag-a-line: #735c2e;
+  --tag-f-bg: #241608;
+  --tag-f-line: #73471a;
+  --series-1: #ffcc66;
+  --link-a: #ffcc66;
+}
+
+:root[data-theme="contrast"] {
+  --bg: #000000;
+  --surface: #000000;
+  --surface-2: #161616;
+  --line: #5a5a5a;
+  --text: #ffffff;
+  --text-muted: #cccccc;
+  --up: #3ddc84;
+  --down: #ff5c5c;
+  --accent: #6fb1ff;
+  --select: #1f5fd6;
+  --active: #1d7a4a;
+  --highlight: #d0461a;
+  --warn: #ffb02e;
+  --tag-t: #ffffff;
+  --tag-c: #5df0a0;
+  --tag-a: #9cc8ff;
+  --tag-f: #ffbb4d;
+  --heat-up: #1f8a52;
+  --heat-down: #c8262f;
+  --surface-3: #222222;
+  --glass: rgba(255, 255, 255, 0.06);
+  --glass-hover: rgba(255, 255, 255, 0.10);
+  --glass-strong: rgba(255, 255, 255, 0.14);
+  --glass-strong-hover: rgba(255, 255, 255, 0.22);
+  --line-soft: #3f3f3f;
+  --line-strong: #676767;
+  --text-strong: #ffffff;
+  --text-faint: #878787;
+  --text-ghost: #525252;
+  --accent-dim: rgba(111, 177, 255, 0.18);
+  --accent-line: rgba(111, 177, 255, 0.55);
+  --glow: 0 0 5px rgba(111, 177, 255, 0.38);
+  --up-fill: rgba(61, 220, 132, 0.16);
+  --down-fill: rgba(255, 92, 92, 0.16);
+  --up-fill-strong: rgba(61, 220, 132, 0.34);
+  --down-fill-strong: rgba(255, 92, 92, 0.34);
+  --heat-0: #404040;
+  --heat-p1: #306549;
+  --heat-p2: #27784e;
+  --heat-p3: #1f8a52;
+  --heat-n1: #843338;
+  --heat-n2: #a62d33;
+  --heat-n3: #c8262f;
+  --tag-t-bg: #242424;
+  --tag-t-line: #737373;
+  --tag-c-bg: #0d2216;
+  --tag-c-line: #2a6c48;
+  --tag-a-bg: #161c24;
+  --tag-a-line: #465a73;
+  --tag-f-bg: #241a0b;
+  --tag-f-line: #735423;
+  --series-1: #6fb1ff;
+  --link-a: #6fb1ff;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f4f4f2;
+  --surface: #ffffff;
+  --surface-2: #ececea;
+  --line: #d6d6d3;
+  --text: #1b1b1b;
+  --text-muted: #5e5e5e;
+  --up: #1f8a5a;
+  --down: #cf2f3a;
+  --accent: #2a62d6;
+  --select: #2a62d6;
+  --active: #1f7a4f;
+  --highlight: #c4502b;
+  --warn: #a8620a;
+  --tag-t: #2b2b2b;
+  --tag-c: #1e7a4a;
+  --tag-a: #2456b8;
+  --tag-f: #9a5a00;
+  --heat-up: #3f9e6e;
+  --heat-down: #d2525a;
+  --surface-3: #e2e2e0;
+  --glass: rgba(27, 27, 27, 0.06);
+  --glass-hover: rgba(27, 27, 27, 0.10);
+  --glass-strong: rgba(27, 27, 27, 0.14);
+  --glass-strong-hover: rgba(27, 27, 27, 0.22);
+  --line-soft: #e2e2e0;
+  --line-strong: #c7c7c4;
+  --text-strong: #000000;
+  --text-faint: #919190;
+  --text-ghost: #b8b8b7;
+  --accent-dim: rgba(42, 98, 214, 0.18);
+  --accent-line: rgba(42, 98, 214, 0.55);
+  --glow: 0 0 5px rgba(42, 98, 214, 0.38);
+  --up-fill: rgba(31, 138, 90, 0.16);
+  --down-fill: rgba(207, 47, 58, 0.16);
+  --up-fill-strong: rgba(31, 138, 90, 0.34);
+  --down-fill-strong: rgba(207, 47, 58, 0.34);
+  --heat-0: #dadad8;
+  --heat-p1: #8dbca3;
+  --heat-p2: #66ad89;
+  --heat-p3: #3f9e6e;
+  --heat-n1: #d69699;
+  --heat-n2: #d4747a;
+  --heat-n3: #d2525a;
+  --tag-t-bg: #d8d8d6;
+  --tag-t-line: #9a9a98;
+  --tag-c-bg: #d6e3da;
+  --tag-c-line: #94bda6;
+  --tag-a-bg: #d7deea;
+  --tag-a-line: #96add8;
+  --tag-f-bg: #e7ded0;
+  --tag-f-line: #ccaf85;
+  --series-1: #2a62d6;
+  --link-a: #2a62d6;
+}
+
+:root[data-corners="square"] { --radius: 0; --radius-md: 0; }
+:root[data-corners="round"] { --radius: 4px; --radius-md: 6px; }
+
 html, body {
   background: var(--bg);
   color: var(--text);
@@ -111,6 +379,6 @@ html, body {
   font-size: var(--fs-data);
   line-height: var(--lh-data);
   font-variant-numeric: var(--numeric);
-  font-feature-settings: "tnum" 1, "cv11" 1, "ss01" 1; /* Inter: tabular, single-storey a, open digits */
+  font-variant-ligatures: none; /* a terminal: "->" and "!=" stay as typed */
   -webkit-font-smoothing: antialiased;
 }

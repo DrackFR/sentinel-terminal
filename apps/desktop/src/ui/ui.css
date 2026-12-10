@@ -1847,3 +1847,125 @@
   width: auto;
   z-index: auto;
 }
+
+/* ==========================================================================================================
+   v2 look (owner-approved proposal, 2026-12-10): colour-coded tags, function chips, flat tables with grey
+   heads and column rules, selected segments in the selection blue. Later rules restyle the kit above.
+   ========================================================================================================== */
+
+/* ---- tag chips (ui/Tag.ts): ticker grey, country green, asset class blue, function amber ---- */
+.ui-tags {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  flex: none;
+}
+
+.ui-tags[hidden] {
+  display: none;
+}
+
+.ui-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 17px;
+  padding: 0 5px;
+  border: 1px solid var(--tag-t-line);
+  border-radius: var(--radius-md);
+  background: var(--tag-t-bg);
+  color: var(--tag-t);
+  font-family: var(--font-chip);
+  font-size: var(--fs-label);
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: 1;
+  text-transform: none;
+  white-space: nowrap;
+  flex: none;
+}
+
+.ui-tag--c {
+  border-color: var(--tag-c-line);
+  background: var(--tag-c-bg);
+  color: var(--tag-c);
+}
+
+.ui-tag--a {
+  border-color: var(--tag-a-line);
+  background: var(--tag-a-bg);
+  color: var(--tag-a);
+}
+
+.ui-tag--f {
+  border-color: var(--tag-f-line);
+  background: var(--tag-f-bg);
+  color: var(--tag-f);
+}
+
+.ui-tag--lg {
+  height: 22px;
+  padding: 0 7px;
+  font-size: var(--fs-cmd);
+}
+
+/* ---- function chips: every code chip is a function, so it takes the amber function tag ---- */
+.ui-chip--code {
+  height: 16px;
+  padding: 0 5px;
+  border: 1px solid var(--tag-f-line);
+  border-radius: var(--radius-md);
+  background: var(--tag-f-bg);
+  color: var(--tag-f);
+  font-size: var(--fs-micro);
+  letter-spacing: 0;
+}
+
+/* ---- segmented controls and tabs ---- */
+.ui-seg__item.is-on {
+  background: var(--select);
+  color: var(--text-strong);
+}
+
+.ui-tabs__tab.is-active::after {
+  height: 2px;
+  background: var(--text);
+}
+
+/* ---- tables: grey head, column rules, flat rows ---- */
+.ui-table__head {
+  height: 22px;
+  align-items: stretch;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--line);
+}
+
+.ui-table__th {
+  line-height: 21px;
+  font-family: var(--stack-head);
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--text-muted);
+}
+
+.ui-table__th + .ui-table__th {
+  border-left: 1px solid var(--line);
+}
+
+.ui-table__td {
+  font-family: var(--stack-num);
+}
+
+.ui-table__td + .ui-table__td {
+  border-left: 1px solid var(--line-soft);
+}
+
+.ui-table__row.is-selected {
+  background: var(--select);
+}
+
+.ui-table__group {
+  background: var(--bg);
+  color: var(--text);
+}

@@ -92,7 +92,7 @@ describe("header", () => {
     h = withWidgets([]);
     h.open("AAPL DES");
     const kids = [...panelEl(h).querySelector(".panel__header")!.children].map((c) => c.classList[0]);
-    expect(kids).toEqual(["panel__drag", "panel__chip", "panel__title", "panel__sp", "panel__sec", "panel__group", "panel__gap", "freshness-badge", "panel__opt", "panel__btn", "panel__btn"]);
+    expect(kids).toEqual(["panel__drag", "panel__chip", "panel__title", "panel__sp", "panel__sec", "panel__tags", "panel__group", "panel__gap", "freshness-badge", "panel__opt", "panel__btn", "panel__btn"]);
     const tail = [...panelEl(h).querySelector(".panel__header")!.children].slice(-2).map((c) => c.classList[1]);
     expect(tail).toEqual(["panel__max", "panel__close"]);
   });

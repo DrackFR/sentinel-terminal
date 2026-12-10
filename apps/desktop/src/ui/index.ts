@@ -5,6 +5,7 @@ export type { Tone, UiComponent } from "./types";
 export { Button, type ButtonProps } from "./Button";
 export { TextInput, type TextInputProps } from "./TextInput";
 export { Chip, type ChipProps } from "./Chip";
+export { renderTags, tag, tagStrip, type TagKind, type TagPart } from "./Tag";
 export { Tabs, type TabsProps } from "./Tabs";
 export { Segmented, type SegmentedProps } from "./Segmented";
 export { Select, type SelectProps } from "./Select";

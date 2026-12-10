@@ -1,18 +1,21 @@
-// Self-hosted UI 2.0 fonts (SIL OFL 1.1, @fontsource-variable packages). CSP-safe: no CSS
-// import and no CDN. The packages name the families "Inter Variable" etc., while the tokens use
-// "Inter", "Inter Tight" and "Unbounded", so the faces are registered through the CSSOM
+// Self-hosted fonts (SIL OFL 1.1, @fontsource-variable packages). CSP-safe: no CSS import and no
+// CDN. The v2 look (2026-12-10) sets every role in "JetBrains Mono"; Inter, Inter Tight and Unbounded
+// stay bundled so the user can pick them per role (Settings > Appearance > Fonts). The packages name
+// the families "Inter Variable" etc., while the tokens use the plain names, so the faces are registered through the CSSOM
 // FontFace API under the token names, from the package files resolved by Vite `?url` imports.
 import interLatinExt from "@fontsource-variable/inter/files/inter-latin-ext-wght-normal.woff2?url";
 import interLatin from "@fontsource-variable/inter/files/inter-latin-wght-normal.woff2?url";
 import interTightLatinExt from "@fontsource-variable/inter-tight/files/inter-tight-latin-ext-wght-normal.woff2?url";
 import interTightLatin from "@fontsource-variable/inter-tight/files/inter-tight-latin-wght-normal.woff2?url";
+import jetbrainsLatinExt from "@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-ext-wght-normal.woff2?url";
+import jetbrainsLatin from "@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2?url";
 import unboundedLatinExt from "@fontsource-variable/unbounded/files/unbounded-latin-ext-wght-normal.woff2?url";
 import unboundedLatin from "@fontsource-variable/unbounded/files/unbounded-latin-wght-normal.woff2?url";
 import { getLogger } from "../telemetry/logger";
 
 const log = getLogger("fonts");
 
-export const FONT_FAMILIES = ["Inter", "Inter Tight", "Unbounded"] as const;
+export const FONT_FAMILIES = ["JetBrains Mono", "Inter", "Inter Tight", "Unbounded"] as const;
 export type FontFamily = (typeof FONT_FAMILIES)[number];
 /** Maximum wait before first paint. */
 export const FONT_BLOCK_MS = 150;
@@ -27,12 +30,14 @@ export interface FontFaceSource {
   readonly family: FontFamily;
   readonly url: string;
   readonly subset: "latin" | "latin-ext";
-  readonly weight: "100 900" | "200 900";
+  readonly weight: "100 900" | "200 900" | "100 800";
   readonly unicodeRange: string;
 }
 
-/** The six faces, in registration order. */
+/** The eight faces, in registration order (the default face first). */
 export const FONT_FACES: readonly FontFaceSource[] = [
+  { family: "JetBrains Mono", url: jetbrainsLatin, subset: "latin", weight: "100 800", unicodeRange: LATIN_RANGE },
+  { family: "JetBrains Mono", url: jetbrainsLatinExt, subset: "latin-ext", weight: "100 800", unicodeRange: LATIN_EXT_RANGE },
   { family: "Inter", url: interLatin, subset: "latin", weight: "100 900", unicodeRange: LATIN_RANGE },
   { family: "Inter", url: interLatinExt, subset: "latin-ext", weight: "100 900", unicodeRange: LATIN_EXT_RANGE },
   { family: "Inter Tight", url: interTightLatin, subset: "latin", weight: "100 900", unicodeRange: LATIN_RANGE },
@@ -44,7 +49,7 @@ export const FONT_FACES: readonly FontFaceSource[] = [
 type FontFaceCtor = new (family: string, source: string, descriptors?: FontFaceDescriptors) => FontFace;
 
 /**
- * Adds the 6 FontFace objects (latin + latin-ext, weight "100 900" / Unbounded "200 900", display
+ * Adds the 8 FontFace objects (latin + latin-ext, weight "100 900" / Unbounded "200 900" / JetBrains Mono "100 800", display
  * "block") to `doc.fonts`. Resolves when the latin faces are loaded or after FONT_BLOCK_MS,
  * whichever comes first. Never rejects: a failed face is reported through telemetry (scope
  * "fonts", family only). No-op when FontFace is absent (jsdom).

@@ -40,6 +40,10 @@ const SNAP_SETTLE_MS: u64 = 300;
 
 pub const EVENT_REDOCK_PANEL: &str = "sentinel:redock-panel";
 pub const EVENT_LINK_GROUP: &str = "sentinel:link-group";
+/// Cross-window appearance change (Settings > Appearance), emitted by `broadcast_appearance`.
+pub const EVENT_APPEARANCE: &str = "sentinel:appearance-changed";
+/// Largest accepted appearance prefs JSON (bytes).
+pub const MAX_APPEARANCE_JSON: usize = 256 * 1024;
 pub const EVENT_DETACHED_CHANGED: &str = "sentinel:detached-changed";
 
 const VALID_GROUPS: [&str; 5] = ["A", "B", "C", "D", "None"];
@@ -114,6 +118,38 @@ pub struct LinkGroupEventDto {
     pub asset_class: Option<String>,
     #[serde(default)]
     pub figi_origin: Option<String>,
+}
+
+/// Cross-window appearance event owned by Rust (Rule S4): the sender's window label, the new prefs (the host
+/// already holds them in `user.state`) and whether a font file changed (receivers reload their font faces).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AppearanceEventDto {
+    pub source_window: String,
+    pub prefs_json: String,
+    #[serde(default)]
+    pub fonts_changed: bool,
+}
+
+/// Validates an appearance event: a short window label and bounded JSON.
+///
+/// # Errors
+///
+/// [`IpcError::InvalidArgument`] when a field is out of bounds.
+pub fn validate_appearance_event(event: &AppearanceEventDto) -> Result<(), IpcError> {
+    if event.source_window.is_empty() || event.source_window.len() > 64 {
+        return Err(IpcError::invalid_argument(
+            "sourceWindow",
+            "must be 1-64 bytes",
+        ));
+    }
+    if event.prefs_json.is_empty() || event.prefs_json.len() > MAX_APPEARANCE_JSON {
+        return Err(IpcError::invalid_argument(
+            "prefsJson",
+            "must be 1-262144 bytes",
+        ));
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

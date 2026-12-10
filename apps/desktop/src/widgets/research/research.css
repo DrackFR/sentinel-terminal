@@ -1,7 +1,7 @@
 /* Batch W AI panels: functional layout only (the visual design is redone later). Tokens only, no hex. */
 .ai .mon-content { display: flex; flex-direction: column; gap: 8px; overflow: auto; }
 .ai-form { display: flex; }
-.ai-prompt { flex: 1; min-height: 3.5em; resize: vertical; background: var(--bg-input, transparent); color: inherit; font: inherit; border: 1px solid var(--border-subtle, currentColor); padding: 4px 6px; }
+.ai-prompt { flex: 1; min-height: 3.5em; resize: vertical; background: var(--bg); color: inherit; font: inherit; border: 1px solid var(--line); padding: 4px 6px; }
 .ai-statement, .ai-hint, .ai-meta, .ai-ctx-head { opacity: 0.85; }
 .ai-ctx { margin: 0; padding-left: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
 .ai-ctx__src { opacity: 0.7; font-variant-numeric: tabular-nums; }

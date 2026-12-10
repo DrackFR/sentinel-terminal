@@ -5,8 +5,10 @@
 import { asciiUpper, resolveCommand } from "./catalog";
 import { getLogger } from "../telemetry/logger";
 import { Button } from "../ui/Button";
+import { renderTags } from "../ui/Tag";
 import { type ParsedCommand, parseCommandInput } from "./parser";
 import { type MatchTier, analyzeInput, didYouMean, rankCommands, suggest, type Suggestion } from "./search";
+import { commandTags } from "./tags";
 
 const log = getLogger("command-bar");
 
@@ -31,6 +33,8 @@ export class CommandBar {
   readonly element: HTMLElement;
   private readonly input: HTMLInputElement;
   private readonly count: HTMLElement;
+  /** v2: the typed line as colour-coded tags (ticker, country, asset class, function). */
+  private readonly tags: HTMLElement;
   private readonly list: HTMLUListElement;
   private readonly hint: HTMLElement;
   private readonly offerBox: HTMLElement;
@@ -69,6 +73,10 @@ export class CommandBar {
     this.input.placeholder = "Type a command or symbol";
     this.count = document.createElement("span");
     this.count.className = "command-bar__count";
+    this.tags = document.createElement("div");
+    this.tags.className = "command-bar__tags ui-tags";
+    this.tags.setAttribute("aria-hidden", "true");
+    this.tags.hidden = true;
     head.append(this.input, this.count);
 
     this.list = document.createElement("ul");
@@ -89,7 +97,7 @@ export class CommandBar {
     keys.textContent = KEYS_HINT;
     foot.append(this.hint, this.offerBox, keys);
 
-    this.element.append(head, this.list, foot);
+    this.element.append(head, this.tags, this.list, foot);
     host.append(this.element);
     this.input.addEventListener("input", () => {
       this.clearOffer(false);
@@ -193,6 +201,7 @@ export class CommandBar {
     this.suggestions = recent === undefined ? suggest(this.input.value) : suggest(this.input.value, 12, { recentLines: recent });
     this.selected = 0;
     this.selectionMoved = false;
+    renderTags(this.tags, commandTags(this.input.value), "lg");
     this.renderList();
     this.renderHint();
   }
