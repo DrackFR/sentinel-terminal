@@ -43,6 +43,7 @@ pub use crate::derivs_wire::*;
 pub use crate::events_wire::*;
 pub use crate::funds_wire::*;
 pub use crate::portfolio_wire::*;
+pub use crate::research_wire::*;
 
 /// Role of an authenticated `SHP1` client (SPEC-0026 §4.3.4 `ClientRole` RBAC).
 ///
@@ -1284,11 +1285,13 @@ pub enum ControlOp {
     PortfolioWrite,
     /// `portfolio.board` (parity batch R; Desktop only)
     PortfolioBoard,
+    /// `ai.ask` (parity batch W; Desktop only)
+    AiAsk,
 }
 
 impl ControlOp {
     /// Every op, in §4.3.4 table order with the M1 ops after their family.
-    pub const ALL: [Self; 56] = [
+    pub const ALL: [Self; 57] = [
         Self::HealthPing,
         Self::DataHubSubscribe,
         Self::DataHubUnsubscribe,
@@ -1345,6 +1348,7 @@ impl ControlOp {
         Self::CompanyData,
         Self::PortfolioWrite,
         Self::PortfolioBoard,
+        Self::AiAsk,
     ];
 
     /// The op string (`"health.ping"`, ...).
@@ -1407,6 +1411,7 @@ impl ControlOp {
             Self::CompanyData => OP_COMPANY_DATA,
             Self::PortfolioWrite => OP_PORTFOLIO_WRITE,
             Self::PortfolioBoard => OP_PORTFOLIO_BOARD,
+            Self::AiAsk => crate::research_wire::OP_AI_ASK,
         }
     }
 
@@ -1471,7 +1476,8 @@ impl ControlOp {
             | Self::PricesImport
             | Self::CompanyData
             | Self::PortfolioWrite
-            | Self::PortfolioBoard => {
+            | Self::PortfolioBoard
+            | Self::AiAsk => {
                 matches!(role, ClientRole::Desktop)
             }
             Self::DataHubSubscribe
@@ -6310,7 +6316,7 @@ mod m1_tests {
             assert_eq!(ControlOp::from_op(op.as_str()), Some(op));
             assert_eq!(op.to_string(), op.as_str());
         }
-        assert_eq!(seen.len(), 56);
+        assert_eq!(seen.len(), 57);
         assert_eq!(
             ControlOp::DataHubRequestSnapshot.as_str(),
             OP_DATAHUB_REQUEST_SNAPSHOT
@@ -6395,7 +6401,8 @@ mod m1_tests {
                 ControlOp::PricesImport,
                 ControlOp::CompanyData,
                 ControlOp::PortfolioWrite,
-                ControlOp::PortfolioBoard
+                ControlOp::PortfolioBoard,
+                ControlOp::AiAsk
             ]
         );
         for role in ClientRole::ALL {
@@ -7367,6 +7374,7 @@ mod m1_tests {
                 "company.data",
                 "portfolio.write",
                 "portfolio.board",
+                "ai.ask",
             ]
         );
     }
