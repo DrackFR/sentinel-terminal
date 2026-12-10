@@ -76,18 +76,27 @@ const FED_FEED: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 fn acme_news() -> Vec<u8> {
     let mut news = Vec::new();
     for d in 2..=21 {
-        news.push(json!({ "uuid": format!("a-{d}"), "title": format!("Acme routine update number {d}"),
+        news.push(
+            json!({ "uuid": format!("a-{d}"), "title": format!("Acme routine update number {d}"),
             "publisher": "Daily Wire", "link": format!("https://example.org/a{d}"),
-            "providerPublishTime": ago(24 * d + 12), "relatedTickers": ["ACME"] }));
+            "providerPublishTime": ago(24 * d + 12), "relatedTickers": ["ACME"] }),
+        );
     }
-    for (k, p) in ["Wire One", "Wire Two", "Wire Three", "Wire One", "Wire Two"].iter().enumerate() {
-        news.push(json!({ "uuid": format!("b-{k}"), "title": "Acme agrees to buy Widgetco in cash deal",
+    for (k, p) in ["Wire One", "Wire Two", "Wire Three", "Wire One", "Wire Two"]
+        .iter()
+        .enumerate()
+    {
+        news.push(
+            json!({ "uuid": format!("b-{k}"), "title": "Acme agrees to buy Widgetco in cash deal",
             "publisher": p, "link": format!("https://example.org/b{k}"),
-            "providerPublishTime": ago(k as i64 + 1), "relatedTickers": ["ACME", "WDGT"] }));
+            "providerPublishTime": ago(k as i64 + 1), "relatedTickers": ["ACME", "WDGT"] }),
+        );
     }
     // Published after `NOW`: withheld.
-    news.push(json!({ "uuid": "c-1", "title": "Acme story from the future", "publisher": "Wire One",
-        "link": "https://example.org/c1", "providerPublishTime": ago(-1) }));
+    news.push(
+        json!({ "uuid": "c-1", "title": "Acme story from the future", "publisher": "Wire One",
+        "link": "https://example.org/c1", "providerPublishTime": ago(-1) }),
+    );
     serde_json::to_vec(&json!({ "quotes": [], "news": news })).unwrap()
 }
 
@@ -167,14 +176,18 @@ impl HttpTransport for Router {
                 None => Vec::new(),
             },
             (_, p) if p.starts_with("/v8/finance/chart/") => {
-                let sym = p.trim_start_matches("/v8/finance/chart/").replace("%5E", "^");
+                let sym = p
+                    .trim_start_matches("/v8/finance/chart/")
+                    .replace("%5E", "^");
                 match sym.as_str() {
                     "ACME" => daily_chart("ACME", 100.0, 0.5),
                     "^GSPC" => daily_chart("^GSPC", 5000.0, 1.0),
                     _ => Vec::new(),
                 }
             }
-            ("www.sec.gov", "/files/company_tickers_exchange.json") => TICKER_MAP.as_bytes().to_vec(),
+            ("www.sec.gov", "/files/company_tickers_exchange.json") => {
+                TICKER_MAP.as_bytes().to_vec()
+            }
             ("data.sec.gov", "/submissions/CIK0001234567.json") => submissions(),
             ("api.anthropic.com", "/v1/chat/completions") => COMPLETION.as_bytes().to_vec(),
             _ => Vec::new(),
@@ -199,7 +212,11 @@ async fn boot(router: &Arc<Router>, personal_use: bool) -> TestHost {
     setup.boot().await
 }
 
-async fn call(t: &TestHost, op: &str, body: Value) -> Result<Value, sentinel_core::shp1::ErrorPayload> {
+async fn call(
+    t: &TestHost,
+    op: &str,
+    body: Value,
+) -> Result<Value, sentinel_core::shp1::ErrorPayload> {
     t.handle.call(ClientRole::Desktop, op, body).await
 }
 
@@ -236,7 +253,10 @@ fn col<'a>(t: &'a Value, name: &str) -> &'a Vec<Value> {
         .iter()
         .find(|c| c["name"] == name)
         .unwrap_or_else(|| panic!("column {name} missing"));
-    c["num"].as_array().or_else(|| c["text"].as_array()).unwrap()
+    c["num"]
+        .as_array()
+        .or_else(|| c["text"].as_array())
+        .unwrap()
 }
 
 fn rows(t: &Value) -> usize {
@@ -266,10 +286,9 @@ async fn cmd_nsig_acceleration_events_and_themes() {
     let t = boot(&router, true).await;
     let body = board_req("nsig", "ACME", json!({}), NOW);
     let resp = settled(&t, "market.board", body, |r| {
-        r["tables"].as_array().is_some_and(|ts| {
-            ts.iter()
-                .any(|t| t["name"] == "stories" && rows(t) > 0)
-        })
+        r["tables"]
+            .as_array()
+            .is_some_and(|ts| ts.iter().any(|t| t["name"] == "stories" && rows(t) > 0))
     })
     .await;
     // The 24 h window: five stories against 19 in the 20 covered days (z = 5 - 0.95), a signal.
@@ -283,32 +302,55 @@ async fn cmd_nsig_acceleration_events_and_themes() {
     let ev = table(&resp, "events");
     assert_eq!(rows(ev), 1);
     assert_eq!(col(ev, "outlets")[0], 3.0);
-    assert_eq!(col(ev, "title")[0], "Acme agrees to buy Widgetco in cash deal");
+    assert_eq!(
+        col(ev, "title")[0],
+        "Acme agrees to buy Widgetco in cash deal"
+    );
     let stories = table(&resp, "stories");
     assert_eq!(rows(stories), 25);
-    assert!(!col(stories, "title").iter().any(|t| t == "Acme story from the future"));
+    assert!(!col(stories, "title")
+        .iter()
+        .any(|t| t == "Acme story from the future"));
     assert_eq!(resp["source"]["personal_use"], true);
     assert_eq!(rows(table(&resp, "hourly")), 48);
-    assert!(resp["notes"]["signal"].as_str().unwrap().contains("accelerating"));
+    assert!(resp["notes"]["signal"]
+        .as_str()
+        .unwrap()
+        .contains("accelerating"));
 
     // The whole feed: the watch list ranked, ACME first; the Fed backlog feeds the themes.
-    let body = board_req("nsig", "*", json!({ "tickers": "ACME PETR4", "window": "24" }), NOW);
+    let body = board_req(
+        "nsig",
+        "*",
+        json!({ "tickers": "ACME PETR4", "window": "24" }),
+        NOW,
+    );
     let resp = settled(&t, "market.board", body, |r| {
         r["tables"].as_array().is_some_and(|ts| {
-            ts.iter().any(|t| t["name"] == "rank" && col(t, "count").iter().any(|c| c.as_f64() == Some(1.0)))
+            ts.iter().any(|t| {
+                t["name"] == "rank" && col(t, "count").iter().any(|c| c.as_f64() == Some(1.0))
+            })
         })
     })
     .await;
     let rank = table(&resp, "rank");
     assert_eq!(col(rank, "ticker")[0], "ACME");
-    assert_eq!(col(rank, "status")[1], "n/a", "PETR4 has one story: no history");
+    assert_eq!(
+        col(rank, "status")[1],
+        "n/a",
+        "PETR4 has one story: no history"
+    );
     assert!(col(rank, "z")[1].is_null(), "n/a is never a zero");
     assert_eq!(router.count("q=PETR4.SA"), 1);
 
     // Rule D3: a cutoff before the capture sees nothing.
-    let past = call(&t, "market.board", board_req("nsig", "ACME", json!({}), BEFORE))
-        .await
-        .unwrap();
+    let past = call(
+        &t,
+        "market.board",
+        board_req("nsig", "ACME", json!({}), BEFORE),
+    )
+    .await
+    .unwrap();
     assert_eq!(rows(table(&past, "stories")), 0);
 }
 
@@ -319,9 +361,17 @@ async fn cmd_nsig_without_personal_use_reads_the_official_backlog_only() {
     let body = board_req("nsig", "*", json!({ "tickers": "ACME" }), NOW);
     let resp = settled(&t, "market.board", body, |r| r["notes"]["stories"] == "2").await;
     assert_eq!(router.count("/v1/finance/search"), 0);
-    assert!(resp["notes"]["feeds"].as_str().unwrap().contains("yahoo off: NO_SOURCE"));
+    assert!(resp["notes"]["feeds"]
+        .as_str()
+        .unwrap()
+        .contains("yahoo off: NO_SOURCE"));
     assert_eq!(resp["source"]["personal_use"], false);
-    let bad = call(&t, "market.board", board_req("nsig", "*", json!({ "Bad": "x" }), NOW)).await;
+    let bad = call(
+        &t,
+        "market.board",
+        board_req("nsig", "*", json!({ "Bad": "x" }), NOW),
+    )
+    .await;
     assert_eq!(bad.unwrap_err().code, "INVALID_ARGUMENT");
 }
 
@@ -331,17 +381,33 @@ async fn cmd_nsig_without_personal_use_reads_the_official_backlog_only() {
 async fn cmd_alrt_us_filings_need_the_sec_contact() {
     let router = Arc::new(Router::default());
     let t = boot(&router, false).await;
-    let body = board_req("alrt", "*", json!({ "tickers": "ACME", "market": "US" }), NOW);
+    let body = board_req(
+        "alrt",
+        "*",
+        json!({ "tickers": "ACME", "market": "US" }),
+        NOW,
+    );
     // No vault: the US half says why, no request.
     let resp = call(&t, "market.board", body.clone()).await.unwrap();
-    assert!(resp["notes"]["halves"].as_str().unwrap().starts_with("US: "));
+    assert!(resp["notes"]["halves"]
+        .as_str()
+        .unwrap()
+        .starts_with("US: "));
     assert_eq!(resp["source"]["state"], "unavailable");
     assert_eq!(router.count("sec.gov"), 0);
 
     t.unlock().await;
-    put_secret(&t, "sec_edgar", "user_agent", "Synthetic Tester desk@acme-research.io").await;
+    put_secret(
+        &t,
+        "sec_edgar",
+        "user_agent",
+        "Synthetic Tester desk@acme-research.io",
+    )
+    .await;
     let resp = settled(&t, "market.board", body, |r| {
-        r["notes"]["halves"].as_str().is_some_and(|h| h.ends_with("filings"))
+        r["notes"]["halves"]
+            .as_str()
+            .is_some_and(|h| h.ends_with("filings"))
     })
     .await;
     let f = table(&resp, "filings");
@@ -358,7 +424,12 @@ async fn cmd_alrt_us_filings_need_the_sec_contact() {
     let high = call(
         &t,
         "market.board",
-        board_req("alrt", "ACME", json!({ "tickers": "ACME", "only": "HIGH" }), NOW),
+        board_req(
+            "alrt",
+            "ACME",
+            json!({ "tickers": "ACME", "only": "HIGH" }),
+            NOW,
+        ),
     )
     .await
     .unwrap();
@@ -367,7 +438,12 @@ async fn cmd_alrt_us_filings_need_the_sec_contact() {
     let past = call(
         &t,
         "market.board",
-        board_req("alrt", "*", json!({ "tickers": "ACME" }), "2026-12-09T20:00:00Z"),
+        board_req(
+            "alrt",
+            "*",
+            json!({ "tickers": "ACME" }),
+            "2026-12-09T20:00:00Z",
+        ),
     )
     .await
     .unwrap();
@@ -380,11 +456,16 @@ async fn cmd_alrt_us_filings_need_the_sec_contact() {
 async fn cmd_aiod_template_summary_against_the_benchmark() {
     let router = Arc::new(Router::default());
     let t = boot(&router, true).await;
-    let resp = settled(&t, "market.board", board_req("aiod", "ACME", json!({}), NOW), |r| {
-        r["tables"].as_array().is_some_and(|ts| {
-            ts.iter().any(|t| t["name"] == "summary" && rows(t) >= 3)
-        })
-    })
+    let resp = settled(
+        &t,
+        "market.board",
+        board_req("aiod", "ACME", json!({}), NOW),
+        |r| {
+            r["tables"]
+                .as_array()
+                .is_some_and(|ts| ts.iter().any(|t| t["name"] == "summary" && rows(t) >= 3))
+        },
+    )
     .await;
     let s = table(&resp, "summary");
     assert_eq!(col(s, "section")[0], "session");
@@ -393,10 +474,15 @@ async fn cmd_aiod_template_summary_against_the_benchmark() {
     assert!(first.contains("for the S&P 500"));
     assert_eq!(col(s, "function")[0], "CHART");
     // No quote summary was served: the analyst / dividend sentences are left out.
-    assert!(!col(s, "section").iter().any(|x| x == "analysts" || x == "dividends"));
+    assert!(!col(s, "section")
+        .iter()
+        .any(|x| x == "analysts" || x == "dividends"));
     assert_eq!(resp["source"]["personal_use"], true);
     assert_eq!(resp["notes"]["benchmark"], "S&P 500");
-    assert!(resp["notes"]["disclaimer"].as_str().unwrap().contains("no AI"));
+    assert!(resp["notes"]["disclaimer"]
+        .as_str()
+        .unwrap()
+        .contains("no AI"));
     let h = table(&resp, "headlines");
     assert_eq!(rows(h), 3);
     // A key is required; personal use off: no source, no request.
@@ -404,9 +490,13 @@ async fn cmd_aiod_template_summary_against_the_benchmark() {
     assert_eq!(err.unwrap_err().code, "INVALID_ARGUMENT");
     let off_router = Arc::new(Router::default());
     let off = boot(&off_router, false).await;
-    let resp = call(&off, "market.board", board_req("aiod", "ACME", json!({}), NOW))
-        .await
-        .unwrap();
+    let resp = call(
+        &off,
+        "market.board",
+        board_req("aiod", "ACME", json!({}), NOW),
+    )
+    .await
+    .unwrap();
     assert_eq!(resp["source"]["reason"], "NO_SOURCE");
     assert_eq!(off_router.count("/v8/finance/chart"), 0);
 }
@@ -417,12 +507,16 @@ async fn cmd_aiod_template_summary_against_the_benchmark() {
 async fn cmd_brief_daily_edition_without_ai() {
     let router = Arc::new(Router::default());
     let t = boot(&router, true).await;
-    let body = board_req("brief", "*", json!({ "tickers": "ACME", "hours": "48" }), NOW);
+    let body = board_req(
+        "brief",
+        "*",
+        json!({ "tickers": "ACME", "hours": "48" }),
+        NOW,
+    );
     let resp = settled(&t, "market.board", body, |r| {
         r["tables"].as_array().is_some_and(|ts| {
-            ts.iter().any(|t| {
-                t["name"] == "brief" && col(t, "section").iter().any(|s| s == "Companies")
-            })
+            ts.iter()
+                .any(|t| t["name"] == "brief" && col(t, "section").iter().any(|s| s == "Companies"))
         })
     })
     .await;
@@ -432,11 +526,17 @@ async fn cmd_brief_daily_edition_without_ai() {
     assert_eq!(col(b, "lead")[0], "3 outlets");
     assert!(sections.iter().any(|s| s == "Central banks"));
     let cb = sections.iter().position(|s| s == "Central banks").unwrap();
-    assert_eq!(col(b, "text")[cb], "Synthetic FOMC holds the interest rate steady");
+    assert_eq!(
+        col(b, "text")[cb],
+        "Synthetic FOMC holds the interest rate steady"
+    );
     let co = sections.iter().position(|s| s == "Companies").unwrap();
     assert!(col(b, "lead")[co].as_str().unwrap().starts_with("ACME · "));
     assert_eq!(resp["notes"]["edition"], "2026-12-10");
-    assert!(resp["notes"]["method"].as_str().unwrap().contains("without AI"));
+    assert!(resp["notes"]["method"]
+        .as_str()
+        .unwrap()
+        .contains("without AI"));
 }
 
 // -------------------------------------------------------------------------------- BI
@@ -445,11 +545,19 @@ async fn cmd_brief_daily_edition_without_ai() {
 async fn cmd_bi_industry_home_and_dashboard() {
     let router = Arc::new(Router::default());
     let t = boot(&router, true).await;
-    let home = settled(&t, "market.board", board_req("bi", "*", json!({}), NOW), |r| {
-        r["tables"].as_array().is_some_and(|ts| {
-            ts.iter().any(|t| t["name"] == "industries" && col(t, "stories").iter().any(|c| c.as_f64() > Some(0.0)))
-        })
-    })
+    let home = settled(
+        &t,
+        "market.board",
+        board_req("bi", "*", json!({}), NOW),
+        |r| {
+            r["tables"].as_array().is_some_and(|ts| {
+                ts.iter().any(|t| {
+                    t["name"] == "industries"
+                        && col(t, "stories").iter().any(|c| c.as_f64() > Some(0.0))
+                })
+            })
+        },
+    )
     .await;
     let ind = table(&home, "industries");
     assert_eq!(rows(ind), 13);
@@ -458,16 +566,33 @@ async fn cmd_bi_industry_home_and_dashboard() {
     let fin = codes.iter().position(|c| c == "FIN").unwrap();
     assert_eq!(col(ind, "stories")[econ], 1.0);
     assert_eq!(col(ind, "stories")[fin], 1.0);
-    assert_eq!(col(ind, "latest")[econ], "Synthetic FOMC holds the interest rate steady");
-    assert_eq!(router.count("/v1/finance/search"), 0, "the home reads the backlog only");
+    assert_eq!(
+        col(ind, "latest")[econ],
+        "Synthetic FOMC holds the interest rate steady"
+    );
+    assert_eq!(
+        router.count("/v1/finance/search"),
+        0,
+        "the home reads the backlog only"
+    );
 
-    let energy = settled(&t, "market.board", board_req("bi", "ENERGY", json!({}), NOW), |r| {
-        r["tables"].as_array().is_some_and(|ts| ts.iter().any(|t| t["name"] == "news" && rows(t) >= 2))
-    })
+    let energy = settled(
+        &t,
+        "market.board",
+        board_req("bi", "ENERGY", json!({}), NOW),
+        |r| {
+            r["tables"]
+                .as_array()
+                .is_some_and(|ts| ts.iter().any(|t| t["name"] == "news" && rows(t) >= 2))
+        },
+    )
     .await;
     assert_eq!(energy["notes"]["industry"], "Energy");
     let c = table(&energy, "companies");
-    assert_eq!(col(c, "ticker"), &vec![json!("XOM"), json!("CVX"), json!("PETR4"), json!("PRIO3")]);
+    assert_eq!(
+        col(c, "ticker"),
+        &vec![json!("XOM"), json!("CVX"), json!("PETR4"), json!("PRIO3")]
+    );
     assert!(col(table(&energy, "news"), "title")
         .iter()
         .any(|x| x == "PETR4.SA oil output rises at offshore field"));
@@ -497,7 +622,11 @@ async fn cmd_nask_says_ai_not_configured_without_a_key() {
     assert_eq!(resp["text"], "");
     // The context it would send is still shown.
     let ctx = resp["context"].as_array().unwrap();
-    assert!(ctx.iter().any(|c| c["text"].as_str().unwrap().contains("FOMC holds")), "{resp}");
+    assert!(
+        ctx.iter()
+            .any(|c| c["text"].as_str().unwrap().contains("FOMC holds")),
+        "{resp}"
+    );
     assert_eq!(router.count("anthropic"), 0);
     // Bad requests.
     for body in [
@@ -517,9 +646,16 @@ async fn cmd_nask_answers_with_the_owners_key_and_numbered_context() {
     t.unlock().await;
     put_secret(&t, "anthropic", "api_key", LLM_KEY).await;
     // Warm the security news cache first (cold Yahoo answers arrive in the background).
-    settled(&t, "market.board", board_req("nsig", "ACME", json!({}), NOW), |r| {
-        r["tables"].as_array().is_some_and(|ts| ts.iter().any(|t| t["name"] == "stories" && rows(t) > 0))
-    })
+    settled(
+        &t,
+        "market.board",
+        board_req("nsig", "ACME", json!({}), NOW),
+        |r| {
+            r["tables"]
+                .as_array()
+                .is_some_and(|ts| ts.iter().any(|t| t["name"] == "stories" && rows(t) > 0))
+        },
+    )
     .await;
     let dry = ask(
         &t,
@@ -529,7 +665,11 @@ async fn cmd_nask_answers_with_the_owners_key_and_numbered_context() {
     assert_eq!(dry["configured"], true);
     assert_eq!(dry["provider"], "anthropic");
     assert_eq!(dry["text"], "");
-    assert_eq!(router.count("api.anthropic.com"), 0, "a dry run never calls the provider");
+    assert_eq!(
+        router.count("api.anthropic.com"),
+        0,
+        "a dry run never calls the provider"
+    );
 
     let resp = ask(
         &t,
@@ -537,14 +677,23 @@ async fn cmd_nask_answers_with_the_owners_key_and_numbered_context() {
     )
     .await;
     assert_eq!(resp["configured"], true);
-    assert_eq!(resp["text"], "Acme agreed to buy Widgetco [3]. Not a recommendation.");
+    assert_eq!(
+        resp["text"],
+        "Acme agreed to buy Widgetco [3]. Not a recommendation."
+    );
     assert_eq!(resp["model"], "claude-sonnet-5-5");
     assert_eq!(resp["input_tokens"], 321);
-    assert_eq!(router.count("https://api.anthropic.com/v1/chat/completions"), 1);
+    assert_eq!(
+        router.count("https://api.anthropic.com/v1/chat/completions"),
+        1
+    );
     let sent = router.bodies().pop().unwrap();
     assert!(sent.contains("Why is Acme in the news?"));
     assert!(sent.contains("Acme agrees to buy Widgetco in cash deal"));
-    assert!(!sent.contains(LLM_KEY), "the key travels only in the auth header");
+    assert!(
+        !sent.contains(LLM_KEY),
+        "the key travels only in the auth header"
+    );
     let ctx = resp["context"].as_array().unwrap();
     assert_eq!(ctx[0]["n"], 1);
     assert!(ctx.iter().any(|c| c["personal_use"] == true));
@@ -556,17 +705,41 @@ async fn cmd_rpt_research_report_from_the_terminals_data() {
     let t = boot(&router, true).await;
     t.unlock().await;
     put_secret(&t, "anthropic", "api_key", LLM_KEY).await;
-    put_secret(&t, "sec_edgar", "user_agent", "Synthetic Tester desk@acme-research.io").await;
+    put_secret(
+        &t,
+        "sec_edgar",
+        "user_agent",
+        "Synthetic Tester desk@acme-research.io",
+    )
+    .await;
     // Warm the chart and filing caches.
-    settled(&t, "market.board", board_req("aiod", "ACME", json!({}), NOW), |r| {
-        r["tables"].as_array().is_some_and(|ts| ts.iter().any(|t| t["name"] == "summary" && rows(t) >= 3))
-    })
+    settled(
+        &t,
+        "market.board",
+        board_req("aiod", "ACME", json!({}), NOW),
+        |r| {
+            r["tables"]
+                .as_array()
+                .is_some_and(|ts| ts.iter().any(|t| t["name"] == "summary" && rows(t) >= 3))
+        },
+    )
     .await;
-    settled(&t, "market.board", board_req("alrt", "*", json!({ "tickers": "ACME" }), NOW), |r| {
-        r["notes"]["halves"].as_str().is_some_and(|h| h.ends_with("filings"))
-    })
+    settled(
+        &t,
+        "market.board",
+        board_req("alrt", "*", json!({ "tickers": "ACME" }), NOW),
+        |r| {
+            r["notes"]["halves"]
+                .as_str()
+                .is_some_and(|h| h.ends_with("filings"))
+        },
+    )
     .await;
-    let resp = ask(&t, json!({ "tool": "rpt", "symbols": ["ACME"], "as_of": NOW })).await;
+    let resp = ask(
+        &t,
+        json!({ "tool": "rpt", "symbols": ["ACME"], "as_of": NOW }),
+    )
+    .await;
     assert_eq!(resp["configured"], true);
     assert!(!resp["text"].as_str().unwrap().is_empty());
     let sources: Vec<&str> = resp["context"]
@@ -588,23 +761,48 @@ async fn cmd_watch_filing_digest_for_the_inbox() {
     let router = Arc::new(Router::default());
     let t = boot(&router, false).await;
     t.unlock().await;
-    put_secret(&t, "sec_edgar", "user_agent", "Synthetic Tester desk@acme-research.io").await;
-    settled(&t, "market.board", board_req("alrt", "*", json!({ "tickers": "ACME" }), NOW), |r| {
-        r["notes"]["halves"].as_str().is_some_and(|h| h.ends_with("filings"))
-    })
+    put_secret(
+        &t,
+        "sec_edgar",
+        "user_agent",
+        "Synthetic Tester desk@acme-research.io",
+    )
+    .await;
+    settled(
+        &t,
+        "market.board",
+        board_req("alrt", "*", json!({ "tickers": "ACME" }), NOW),
+        |r| {
+            r["notes"]["halves"]
+                .as_str()
+                .is_some_and(|h| h.ends_with("filings"))
+        },
+    )
     .await;
     // Without an LLM key: the new filings are listed, no digest.
-    let resp = ask(&t, json!({ "tool": "watch", "symbols": ["ACME"], "as_of": NOW })).await;
+    let resp = ask(
+        &t,
+        json!({ "tool": "watch", "symbols": ["ACME"], "as_of": NOW }),
+    )
+    .await;
     assert_eq!(resp["reason"], "AI_NOT_CONFIGURED");
     let ctx = resp["context"].as_array().unwrap();
     assert_eq!(ctx.len(), 1, "only the 8-K is within 7 days: {resp}");
     assert!(ctx[0]["text"].as_str().unwrap().contains("8-K [HIGH]"));
     // With a key: a digest.
     put_secret(&t, "anthropic", "api_key", LLM_KEY).await;
-    let resp = ask(&t, json!({ "tool": "watch", "symbols": ["ACME"], "as_of": NOW })).await;
+    let resp = ask(
+        &t,
+        json!({ "tool": "watch", "symbols": ["ACME"], "as_of": NOW }),
+    )
+    .await;
     assert_eq!(resp["configured"], true);
     assert!(!resp["text"].as_str().unwrap().is_empty());
-    assert!(router.bodies().pop().unwrap().contains("Digest the new filings"));
+    assert!(router
+        .bodies()
+        .pop()
+        .unwrap()
+        .contains("Digest the new filings"));
 }
 
 #[tokio::test(start_paused = true)]
@@ -628,14 +826,25 @@ async fn cmd_ib_rooms_persist_and_ask_answers_in_the_room() {
     assert_eq!(list["entries"][0]["key"], "room:Chats");
     // `/ask` in a room: no key → says so; with a key → a short answer.
     t.unlock().await;
-    let resp = ask(&t, json!({ "tool": "ib", "prompt": "What is the Fed doing?", "as_of": NOW })).await;
+    let resp = ask(
+        &t,
+        json!({ "tool": "ib", "prompt": "What is the Fed doing?", "as_of": NOW }),
+    )
+    .await;
     assert_eq!(resp["reason"], "AI_NOT_CONFIGURED");
     put_secret(&t, "openai", "api_key", LLM_KEY).await;
-    let resp = ask(&t, json!({ "tool": "ib", "prompt": "What is the Fed doing?", "as_of": NOW })).await;
+    let resp = ask(
+        &t,
+        json!({ "tool": "ib", "prompt": "What is the Fed doing?", "as_of": NOW }),
+    )
+    .await;
     // OpenAI's endpoint is not routed here: the failure is reported, never hidden.
     assert_eq!(resp["configured"], true);
     assert_eq!(resp["provider"], "openai");
     assert_eq!(resp["text"], "");
     assert!(resp["reason"].as_str().is_some());
-    assert_eq!(router.count("https://api.openai.com/v1/chat/completions"), 1);
+    assert_eq!(
+        router.count("https://api.openai.com/v1/chat/completions"),
+        1
+    );
 }

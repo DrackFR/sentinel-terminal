@@ -938,10 +938,18 @@ pub struct Bi;
 #[sentinel_cmd(code = "BNEF", domain = "NewsEventsPredictions", status = "Planned")]
 pub struct Bnef;
 
-#[sentinel_cmd(code = "NSIG", domain = "NewsEventsPredictions", status = "Implemented")]
+#[sentinel_cmd(
+    code = "NSIG",
+    domain = "NewsEventsPredictions",
+    status = "Implemented"
+)]
 pub struct Nsig;
 
-#[sentinel_cmd(code = "ALRT", domain = "NewsEventsPredictions", status = "Implemented")]
+#[sentinel_cmd(
+    code = "ALRT",
+    domain = "NewsEventsPredictions",
+    status = "Implemented"
+)]
 pub struct Alrt;
 
 #[sentinel_cmd(code = "QNT", domain = "SQuantAiCockpit", status = "Planned")]
