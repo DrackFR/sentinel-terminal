@@ -35,6 +35,7 @@
 //!   across `.await` in production code.
 
 pub mod fca;
+pub mod fre;
 pub mod parser;
 pub mod types;
 

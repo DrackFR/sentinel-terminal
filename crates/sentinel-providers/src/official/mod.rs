@@ -2,6 +2,7 @@
 
 pub mod b3_cotahist;
 pub mod bcb;
+pub mod brasilapi;
 pub mod cboe_vx;
 pub mod cftc;
 pub mod clock;

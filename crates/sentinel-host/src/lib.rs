@@ -10,6 +10,8 @@
 
 pub mod cli;
 pub mod clock;
+#[cfg(all(sentinel_has_global, sentinel_has_rosetta))]
+pub mod company;
 pub mod config;
 pub mod error;
 pub mod events;
