@@ -25,6 +25,7 @@ import {
 } from "../ui/panel-host";
 import { openPopover, type PopoverHandle } from "../ui/popover";
 import { Statement } from "../ui/Statement";
+import { renderTags } from "../ui/Tag";
 import { attachTooltip } from "../ui/Tooltip";
 import {
   EPOCH_UTC,
@@ -132,6 +133,9 @@ export class PanelView {
   readonly isSystem: boolean;
   private readonly header: HTMLElement;
   private readonly chip: HTMLElement;
+  /** v2: country and asset-class tags after the security selector (`NVDA | US | EQ`). */
+  private readonly tagsEl: HTMLElement;
+  private tagsKey = "";
   private readonly titleText: HTMLElement;
   private readonly suffixEl: HTMLElement;
   private readonly clockEl: HTMLElement;
@@ -200,7 +204,10 @@ export class PanelView {
     drag.className = "panel__drag";
     drag.append(icon("drag", 12));
     this.chip = document.createElement("span");
-    this.chip.className = "panel__chip";
+    this.chip.className = "panel__chip ui-tag ui-tag--f";
+    this.tagsEl = document.createElement("span");
+    this.tagsEl.className = "panel__tags ui-tags";
+    this.tagsEl.hidden = true;
     const title = document.createElement("span");
     title.className = "panel__title";
     this.clockEl = document.createElement("span");
@@ -260,7 +267,7 @@ export class PanelView {
       header.append(drag, title, sp, gap, this.optBtn, this.maxBtn, this.closeBtn);
     } else {
       header.append(drag, this.chip, title, sp);
-      if (this.selector !== undefined) header.append(this.selector.el);
+      if (this.selector !== undefined) header.append(this.selector.el, this.tagsEl);
       header.append(this.linkBtn, gap, this.badge, this.optBtn, this.maxBtn, this.closeBtn);
     }
     header.addEventListener("mousedown", (ev) => {
@@ -406,6 +413,17 @@ export class PanelView {
         override: o?.sec,
         phaseLabel: MARKET_PHASE_LABEL[this.phase(state)],
       });
+      const hasSec = !selectorHidden && ((state.symbol ?? "") !== "" || o?.sec !== undefined);
+      const country = hasSec && o?.sec === undefined ? (state.exchange ?? "") : "";
+      const cls = hasSec ? (o?.sec?.cls ?? state.assetClass ?? "") : "";
+      const tagsKey = `${country}|${cls}`;
+      if (tagsKey !== this.tagsKey) {
+        this.tagsKey = tagsKey;
+        renderTags(this.tagsEl, [
+          { text: country, kind: "country" },
+          { text: cls, kind: "asset" },
+        ]);
+      }
     }
   }
 

@@ -13,9 +13,9 @@
 
 .pf-input,
 .pf-select {
-  background: var(--bg-input, transparent);
+  background: var(--bg);
   color: inherit;
-  border: 1px solid var(--border, currentColor);
+  border: 1px solid var(--line);
   padding: 1px 6px;
 }
 
@@ -30,7 +30,7 @@
 .pf-input--long {
   min-width: 320px;
   min-height: 72px;
-  font-family: var(--font-mono, monospace);
+  font-family: var(--stack-fixed);
 }
 
 .pf-note,
@@ -44,7 +44,7 @@
   flex-direction: column;
   gap: 4px;
   padding: 4px 8px 8px;
-  border-top: 1px solid var(--border, transparent);
+  border-top: 1px solid var(--line);
 }
 
 .pf-form__title {
@@ -80,9 +80,9 @@
 }
 
 .pf-status[data-tone="neg"] {
-  color: var(--neg, inherit);
+  color: var(--down);
 }
 
 .pf-status[data-tone="pos"] {
-  color: var(--pos, inherit);
+  color: var(--up);
 }

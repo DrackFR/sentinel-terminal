@@ -2009,3 +2009,99 @@
 .ui-layer [hidden] {
   display: none;
 }
+
+/* ==========================================================================================================
+   v2 look (owner-approved proposal, 2026-12-10): panel title bars in uppercase with the function and security
+   as colour-coded tags, the command line's tag strip, boxed delay badge, white underline on active tabs.
+   ========================================================================================================== */
+.panel {
+  background: var(--surface);
+}
+
+.panel__header {
+  gap: 7px;
+  padding: 0 2px 0 6px;
+  background: var(--surface);
+}
+
+.panel__header .panel__chip,
+.panel__chip {
+  height: 17px;
+  padding: 0 5px;
+  border-radius: var(--radius-md);
+  font-size: var(--fs-label);
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.panel__title {
+  font-family: var(--stack-head);
+  font-size: var(--fs-title);
+  font-weight: 400;
+  letter-spacing: var(--track-eyebrow);
+  text-transform: uppercase;
+}
+
+.panel__sec-btn {
+  height: 17px;
+  padding: 0 4px 0 5px;
+  border-color: var(--tag-t-line);
+  border-radius: var(--radius-md);
+  background: var(--tag-t-bg);
+  color: var(--tag-t);
+  font-family: var(--font-chip);
+}
+
+.panel__sec-btn em {
+  display: none;
+}
+
+.panel__sec-btn:hover {
+  border-color: var(--tag-t);
+}
+
+.panel__ftab.is-active::after,
+.tab.active::after {
+  height: 2px;
+  background: var(--text);
+}
+
+.freshness-badge {
+  min-width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--surface-3);
+}
+
+.freshness-badge[data-code="S"],
+.freshness-badge[data-code="STALE"],
+.freshness-badge[data-code="*"] {
+  border-radius: var(--radius-md);
+  color: var(--warn);
+}
+
+.command-bar {
+  background: var(--surface-2);
+}
+
+.command-bar__head {
+  height: 40px;
+  background: var(--bg);
+}
+
+.command-bar__input {
+  font-family: var(--stack-cmd);
+  font-size: var(--fs-cmd);
+}
+
+.command-bar__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.command-bar__code {
+  color: var(--tag-f);
+}
